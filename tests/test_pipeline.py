@@ -63,26 +63,26 @@ def test_full_pipeline(tmp_path, dataset, tiny_cfg):
     assert main(["train", "--config", str(cfg_path), "--datalist", str(dl), "--output", str(run),
                  "--device", "cpu"]) == 0
     assert (run / "best.pt").exists() and (run / "last.pt").exists()
-    assert (run / "metricas.csv").read_text().count("\n") >= 3
+    assert (run / "metricas.csv").read_text(encoding="utf-8").count("\n") >= 3
 
     # retomada: estende o treino em 1 época a partir de last.pt
     tiny_cfg.train.max_epochs = 3
     tiny_cfg.save(cfg_path)
     assert main(["train", "--config", str(cfg_path), "--datalist", str(dl), "--output", str(run),
                  "--resume", str(run / "last.pt"), "--device", "cpu"]) == 0
-    epochs = [line.split(",")[0] for line in (run / "metricas.csv").read_text().splitlines()[1:]]
+    epochs = [line.split(",")[0] for line in (run / "metricas.csv").read_text(encoding="utf-8").splitlines()[1:]]
     assert epochs == ["1", "2", "3"]
 
     ev = tmp_path / "eval"
     assert main(["evaluate", "--checkpoint", str(run / "best.pt"), "--datalist", str(dl), "--output", str(ev),
                  "--device", "cpu"]) == 0
-    summary = json.loads((ev / "resumo_test.json").read_text())
+    summary = json.loads((ev / "resumo_test.json").read_text(encoding="utf-8"))
     assert summary["n_casos"] >= 1
     assert set(summary["classes"]) == {"agudo", "antigo"}
     assert 0.0 <= summary["classes"]["agudo"]["dice_medio"] <= 1.0
     conf = np.array(summary["confusao_voxels"]["matriz"])
     assert conf.shape == (3, 3) and conf.sum() > 0
-    header = (run / "metricas.csv").read_text().splitlines()[0]
+    header = (run / "metricas.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "dice_agudo" in header and "dice_antigo" in header
 
     out = tmp_path / "pred"

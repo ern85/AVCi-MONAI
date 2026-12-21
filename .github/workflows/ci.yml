@@ -1,20 +1,45 @@
 name: CI
 on: [push, pull_request]
+
 jobs:
   testes:
-    runs-on: ubuntu-latest
+    name: testes (${{ matrix.os }}, locale ${{ matrix.locale }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            locale: utf8
+          # Terminal sem UTF-8 (como alguns Macs): pega leitura/gravação sem encoding explícito
+          - os: ubuntu-latest
+            locale: ascii
+          # Mac com Apple Silicon: pega versões fixadas que não existem para macOS
+          - os: macos-latest
+            locale: utf8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - name: Dependências (torch CPU para economizar tempo)
+      - name: PyTorch (CPU no Linux, para economizar tempo)
+        if: runner.os == 'Linux'
+        run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Dependências fixadas
         run: |
-          pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
           pip install -e . --no-deps
       - name: Lint
         run: ruff check .
       - name: Testes
+        if: matrix.locale == 'utf8'
+        run: pytest
+      - name: Testes com locale ASCII
+        if: matrix.locale == 'ascii'
+        env:
+          LANG: C
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: "0"
+          PYTHONUTF8: "0"
         run: pytest
