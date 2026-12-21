@@ -5,9 +5,17 @@
 seed: 42
 
 data:
-  # Valores do rótulo considerados "lesão". No AISD a máscara pode ter mais de um valor
-  # (tipos de infarto). Confirme com:  avci inspect-labels --datalist data/datalist.json
-  foreground_labels: [1]
+  # Classes de lesão (índice 0 = fundo; as classes recebem 1, 2, ... na ordem abaixo).
+  # Cada classe agrupa um ou mais VALORES da máscara original do dataset.
+  # ATENÇÃO: os valores abaixo são provisórios. Confirme os valores reais do AISD com
+  #   avci inspect-labels --datalist data/datalist.json
+  # e valide com a equipe clínica qual valor corresponde a infarto agudo e qual a antigo.
+  # Valores não listados (outros tipos de lesão) são tratados como fundo.
+  classes:
+    - name: agudo
+      label_values: [1]
+    - name: antigo
+      label_values: [2]
 
 preprocessing:
   # Espaçamento alvo (mm) na orientação RAS: [x, y, z]. AISD tem cortes de 5 mm.
@@ -19,7 +27,7 @@ preprocessing:
 model:
   name: unet            # unet | segresnet
   in_channels: 1
-  out_channels: 2       # fundo + lesão
+  # out_channels é derivado automaticamente: 1 (fundo) + número de classes
   unet:
     channels: [16, 32, 64, 128, 256]
     strides: [2, 2, 2, 2]
@@ -35,7 +43,8 @@ train:
   roi_size: [160, 160, 32]
   batch_size: 2
   num_samples_per_volume: 4
-  pos_neg_ratio: [2, 1]     # amostras com/sem lesão no recorte aleatório
+  # Proporção de recortes centrados em [fundo, agudo, antigo]. Omitir => [1, 2, 2]
+  crop_class_ratios: [1, 3, 2]   # agudo um pouco favorecido: é o alvo principal e o mais sutil
   max_epochs: 300
   val_every: 5
   learning_rate: 0.0003

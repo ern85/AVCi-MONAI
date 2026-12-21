@@ -22,7 +22,23 @@ WINDOW_PRESETS: dict[str, tuple[float, float]] = {
     "Osso (L600 / W2800)": (600.0, 2800.0),
 }
 DEFAULT_WINDOW = "AVC (L40 / W40)"
-OVERLAY_RGB = (255, 40, 40)
+# Cores por índice de classe (1 = primeira classe da configuração). Vermelho x azul-ciano é
+# distinguível também por pessoas com as formas mais comuns de daltonismo (vermelho-verde).
+CLASS_COLORS: dict[int, tuple[int, int, int]] = {
+    1: (255, 45, 45),
+    2: (40, 170, 255),
+    3: (255, 210, 0),
+    4: (200, 80, 255),
+}
+
+
+def class_color(index: int) -> tuple[int, int, int]:
+    return CLASS_COLORS.get(index, (255, 255, 255))
+
+
+def color_hex(index: int) -> str:
+    r, g, b = class_color(index)
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 @dataclass
@@ -30,28 +46,31 @@ class DisplayVolume:
     """Volume reorientado para RAS canônico, pronto para exibição axial."""
 
     image: np.ndarray            # int16, HU, eixos (x, y, z)
-    mask: np.ndarray | None      # uint8, mesmos eixos
-    prob: np.ndarray | None      # float16, mesmos eixos
+    mask: np.ndarray | None      # uint8, rótulos 0..K, mesmos eixos
     spacing: tuple[float, float, float]
 
     @property
     def n_slices(self) -> int:
         return int(self.image.shape[2])
 
-    def lesion_slices(self) -> list[int]:
+    def _sel(self, class_index: int | None) -> np.ndarray | None:
         if self.mask is None:
-            return []
-        return [int(k) for k in np.flatnonzero(self.mask.any(axis=(0, 1)))]
+            return None
+        return self.mask > 0 if class_index is None else self.mask == class_index
 
-    def best_slice(self) -> int:
-        if self.mask is not None and self.mask.any():
-            return int(np.argmax(self.mask.sum(axis=(0, 1))))
-        return self.n_slices // 2
+    def lesion_slices(self, class_index: int | None = None) -> list[int]:
+        sel = self._sel(class_index)
+        return [] if sel is None else [int(k) for k in np.flatnonzero(sel.any(axis=(0, 1)))]
+
+    def best_slice(self, class_index: int | None = None) -> int | None:
+        """Corte com maior área da classe (ou de qualquer lesão). None se a classe não aparece."""
+        sel = self._sel(class_index)
+        if sel is not None and sel.any():
+            return int(np.argmax(sel.sum(axis=(0, 1))))
+        return None if class_index is not None else self.n_slices // 2
 
 
-def load_display_volume(
-    ct_path: str | Path, mask_path: str | Path | None = None, prob_path: str | Path | None = None
-) -> DisplayVolume:
+def load_display_volume(ct_path: str | Path, mask_path: str | Path | None = None) -> DisplayVolume:
     ct = nib.as_closest_canonical(nib.load(str(ct_path)))
     img = np.asarray(ct.dataobj, dtype=np.float32)
     img = np.clip(np.rint(img), -1024, 3071).astype(np.int16)
@@ -65,12 +84,7 @@ def load_display_volume(
             raise ValueError(f"Geometria de {Path(path).name} não coincide com a TC.")
         return np.asarray(other.dataobj).astype(dtype)
 
-    return DisplayVolume(
-        image=img,
-        mask=_aligned(mask_path, np.uint8),
-        prob=_aligned(prob_path, np.float16),
-        spacing=spacing,
-    )
+    return DisplayVolume(image=img, mask=_aligned(mask_path, np.uint8), spacing=spacing)
 
 
 def apply_window(hu: np.ndarray, level: float, width: float) -> np.ndarray:
@@ -89,6 +103,7 @@ def render_axial(
     k: int,
     window: str = DEFAULT_WINDOW,
     show_overlay: bool = True,
+    visible_classes: set[int] | None = None,
     alpha: float = 0.40,
     target_width: int = 512,
 ) -> np.ndarray:
@@ -98,9 +113,13 @@ def render_axial(
     rgb = np.repeat(gray[..., None], 3, axis=2).astype(np.float32)
 
     if show_overlay and vol.mask is not None:
-        m = _to_screen(vol.mask[:, :, k].astype(bool))
-        if m.any():
-            color = np.array(OVERLAY_RGB, dtype=np.float32)
+        lab = _to_screen(vol.mask[:, :, k])
+        for c in np.unique(lab):
+            c = int(c)
+            if c == 0 or (visible_classes is not None and c not in visible_classes):
+                continue
+            m = lab == c
+            color = np.array(class_color(c), dtype=np.float32)
             rgb[m] = (1 - alpha) * rgb[m] + alpha * color
             edge = m & ~ndimage.binary_erosion(m)
             rgb[edge] = color

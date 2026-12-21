@@ -1,6 +1,8 @@
 # Piloto AVCi · MONAI
 
-Ambiente de teste com interface web para **segmentação de AVC isquêmico (AVCi) em TC de crânio sem contraste**, construído sobre o MONAI.
+Ambiente de teste com interface web para **segmentação de AVC isquêmico (AVCi) em TC de crânio sem contraste**, construído sobre o MONAI. O modelo separa **infarto agudo** (AVC atual) de **infarto antigo** (sequela de AVC anterior).
+
+**Roda localmente, sem GPU e sem custo:** ver [`docs/RODAR_LOCAL.md`](docs/RODAR_LOCAL.md). Análise de um exame em ~4 s na CPU.
 
 > ⚠️ **Ferramenta de pesquisa.** Não é dispositivo médico, não foi validada clinicamente e não deve orientar diagnóstico ou tratamento. Nesta fase: **somente dados públicos ou anonimizados.**
 
@@ -23,10 +25,11 @@ src/avci/
   service.py            Camada de serviço do app + trilha de auditoria (sem dados pessoais)
   viz.py                Cortes axiais com janelas de HU e sobreposição
   cli.py                Comando `avci` (prepare, inspect-labels, convert-dicom, train, evaluate, predict, info)
-configs/baseline.yaml   Hiperparâmetros e limites de entrada
+configs/baseline.yaml   Configuração completa (para GPU)
+configs/local_cpu.yaml  Variante leve para treinar sem GPU
 notebooks/treino_kaggle.ipynb  Treino em GPU gratuita
 scripts/                Montagem do Space e publicação do modelo
-tests/                  39 testes automatizados (dados sintéticos)
+tests/                  testes automatizados (dados sintéticos)
 Dockerfile              Imagem única CPU/GPU para servidor próprio ou OCI
 ```
 
@@ -35,10 +38,10 @@ Dockerfile              Imagem única CPU/GPU para servidor próprio ou OCI
 | Fase | Objetivo | Onde roda | Critério para avançar |
 |---|---|---|---|
 | **0. Código** ✅ | Pipeline e interface testados com dados sintéticos | qualquer máquina | `pytest` verde |
-| **1. Dados** | Baixar o AISD, parear imagem/máscara, definir quais valores da máscara são lesão | Kaggle / local | `avci prepare` sem erros de geometria; `foreground_labels` validado pela equipe clínica |
-| **2. Treino baseline** | Treinar UNet 3D no AISD | Kaggle (GPU gratuita) | curva de Dice de validação estabilizada |
+| **1. Dados** | Baixar o AISD, parear imagem/máscara, definir quais valores da máscara são infarto agudo e quais são antigo | local | `avci prepare` sem erros de geometria; `data.classes` validado pela equipe clínica |
+| **2. Treino** | Treinar UNet 3D no AISD (`local_cpu.yaml` sem GPU; `baseline.yaml` com GPU) | local ou Kaggle (gratuito) | Dice de validação de cada classe estabilizado |
 | **3. Avaliação** | Medir no conjunto de teste com o pipeline do app | Kaggle | relatório `resumo_test.json` revisado pela equipe |
-| **4. Publicação** | Subir o modelo (privado) e o app | Hugging Face Spaces ou OCI | app abre, carrega modelo com SHA-256 conferido |
+| **4. Uso pela equipe** | App local com o modelo treinado; publicação online só quando houver necessidade | local → HF Spaces ou OCI | app carrega modelo com SHA-256 conferido |
 | **5. Validação externa** | Testar em outra base (ISLES'24 NCCT) sem re-treinar | Kaggle | queda de desempenho medida e documentada |
 
 O app já funciona **sem modelo**, como visualizador. Assim a equipe pode testar uploads e formatos enquanto o treino roda.
@@ -61,13 +64,15 @@ avci predict --checkpoint runs/exp01/best.pt --input exame.nii.gz --output resul
 avci info --checkpoint runs/exp01/best.pt
 ```
 
-## 4. Treinar (GPU gratuita no Kaggle)
+## 4. Treinar
 
-Abra `notebooks/treino_kaggle.ipynb` no Kaggle, ative GPU e Internet, e siga as células. Resumo:
+**Sem GPU (local):** `avci train --config configs/local_cpu.yaml ...` (detalhes em `docs/RODAR_LOCAL.md`).
+
+**Com GPU gratuita (Kaggle):** abra `notebooks/treino_kaggle.ipynb`, ative GPU e Internet, e siga as células. Resumo:
 
 ```bash
 avci prepare --images-dir aisd/image --labels-dir aisd/mask --out data/datalist.json
-avci inspect-labels --datalist data/datalist.json          # quais valores são lesão?
+avci inspect-labels --datalist data/datalist.json          # quais valores são agudo / antigo?
 avci train --config configs/kaggle.yaml --datalist data/datalist.json --output runs/exp01
 avci evaluate --checkpoint runs/exp01/best.pt --datalist data/datalist.json --output runs/exp01/avaliacao
 ```
@@ -76,7 +81,7 @@ avci evaluate --checkpoint runs/exp01/best.pt --datalist data/datalist.json --ou
 - A estrutura interna dos zips do AISD precisa ser conferida no primeiro uso (o notebook lista as pastas). Ajuste `--image-pattern`, `--label-pattern` e `--id-mode`.
 - AISD tem cortes de 5 mm; por isso o espaçamento alvo é `[1, 1, 5]` mm.
 
-## 5. Publicar online com GPU
+## 5. Publicar online (opcional, quando precisar)
 
 **Opção A — Hugging Face Spaces (mais simples)**
 
@@ -114,17 +119,22 @@ Use uma VM GPU (ex.: shape A10). O programa *Oracle for Research* oferece um *Re
 - **Auditoria** (`logs/auditoria.jsonl`): hash do exame, hash do modelo, volume, tempo e status. Nenhum dado pessoal.
 - **Avaliação = app:** `avci evaluate` chama o mesmo `Predictor` usado pela interface.
 - **Alerta visível** quando o checkpoint não tem métricas de validação (modelo não treinado).
+- **Classes declaradas na configuração**, com checagem de valores duplicados; métricas, volumes e cores separados por classe; matriz de confusão agudo × antigo na avaliação.
+- **Teste de sanidade de aprendizado:** em dados sintéticos, o pipeline atingiu Dice de validação > 0,99 nas duas classes, sem confundir agudo com antigo. Isso valida o código, não o desempenho em TC real.
 - **Versões fixadas** (`requirements.txt`). MONAI 1.6 não funciona com PyTorch ≥ 2.16; isso foi detectado ao montar este ambiente.
 
 ## 7. Limitações conhecidas desta versão
 
 - Sem *skull-stripping*: o modelo pode marcar regiões fora do parênquima. A equipe vencedora do ISLES'24 destacou o pré-processamento (incluindo remoção do crânio) como fator decisivo.
-- Visualização só axial. O mapa de probabilidade é exportado, mas ainda não é exibido.
+- Visualização só axial. Os mapas de probabilidade são exportados, mas ainda não são exibidos.
 - Um modelo, sem *ensemble* nem calibração de limiar.
+- A fase subaguda tem aspecto intermediário e deve concentrar os erros de classe (agudo x antigo); a avaliação reporta essa confusão voxel a voxel.
+- Os valores de máscara de cada classe em `data.classes` são provisórios até a conferência no AISD.
 - Sem autenticação própria: o controle de acesso vem do Space privado ou do proxy.
 
 ## 8. Próximas versões (sugestão)
 
-- **v0.2:** máscara cerebral (*skull-strip*) no pré e no pós-processamento; visualização da probabilidade; vistas coronal e sagital.
-- **v0.3:** validação externa no ISLES'24 (NCCT); calibração do limiar; *ensemble* de 5 *folds*.
-- **v0.4:** visualizador 3D no navegador (NiiVue); relatório PDF por exame; integração MONAI Label para correção de máscaras pelos especialistas.
+- **v0.2 (esta versão):** separação entre infarto agudo e antigo; execução local sem GPU (`local_cpu.yaml`).
+- **v0.3:** máscara cerebral (*skull-strip*) no pré e no pós-processamento; visualização da probabilidade; vistas coronal e sagital.
+- **v0.4:** validação externa no ISLES'24 (NCCT); calibração do limiar; *ensemble* de 5 *folds*.
+- **v0.5:** visualizador 3D no navegador (NiiVue); relatório PDF por exame; integração MONAI Label para correção de máscaras pelos especialistas.

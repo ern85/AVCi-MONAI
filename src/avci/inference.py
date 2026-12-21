@@ -18,21 +18,34 @@ from monai.inferers import SlidingWindowInferer
 from monai.transforms import Invertd
 
 from avci.model import LoadedModel, load_checkpoint
-from avci.postprocess import lesion_stats, remove_small_components
+from avci.postprocess import class_stats, clean_label_map
 from avci.transforms import inference_transforms
 
 
 @dataclass
-class Prediction:
-    mask_path: Path             # máscara binária (uint8) com a mesma geometria do NIfTI de entrada
-    probability_path: Path      # mapa de probabilidade (float32, 0..1) na mesma geometria
+class ClassResult:
+    name: str
     volume_ml: float
     n_components: int
     largest_component_ml: float
     max_probability: float
+    probability_path: Path
+
+
+@dataclass
+class Prediction:
+    mask_path: Path             # mapa de rótulos uint8 (0 = fundo, 1..K = classes) na geometria do exame
+    classes: list[ClassResult]  # uma entrada por classe, na ordem da configuração
     runtime_s: float
     device: str
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def total_volume_ml(self) -> float:
+        return round(sum(c.volume_ml for c in self.classes), 3)
+
+    def by_name(self, name: str) -> ClassResult:
+        return next(c for c in self.classes if c.name == name)
 
 
 def select_device(preferred: str | None = None) -> torch.device:
@@ -83,45 +96,48 @@ class Predictor:
         use_amp = bool(ic.amp and self.device.type == "cuda")
         with torch.autocast(device_type=self.device.type, enabled=use_amp):
             logits = self.inferer(image, self.network)
-        prob = torch.softmax(logits.float(), dim=1)[:, 1:2]  # canal da lesão
+        prob = torch.softmax(logits.float(), dim=1)  # (1, 1+K, ...)
 
         # Volta para a geometria original (desfaz reamostragem e reorientação).
         data["pred"] = prob[0].cpu()
         data["image"] = data["image"].cpu()
         inverted = self.invert(data)
-        prob_orig = inverted["pred"][0].numpy().astype(np.float32)
+        probs = inverted["pred"].numpy().astype(np.float32)  # (1+K, X, Y, Z)
 
         ref = nib.load(str(nifti_path))
-        if prob_orig.shape != ref.shape[:3]:
+        if probs.shape[1:] != ref.shape[:3]:
             raise RuntimeError(
-                f"Inconsistência geométrica: predição {prob_orig.shape} vs exame {ref.shape[:3]}"
+                f"Inconsistência geométrica: predição {probs.shape[1:]} vs exame {ref.shape[:3]}"
             )
         spacing = tuple(float(z) for z in ref.header.get_zooms()[:3])
         voxel_ml = float(np.prod(spacing)) / 1000.0
 
-        mask = prob_orig >= ic.probability_threshold
-        mask = remove_small_components(mask, voxel_ml=voxel_ml, min_component_ml=ic.min_component_ml)
-        stats = lesion_stats(mask, voxel_ml)
+        # Decisão em dois passos:
+        #  1) é lesão?   P(lesão) = 1 - P(fundo) >= limiar
+        #  2) qual classe? a de maior probabilidade entre as classes de lesão
+        names = self.cfg.data.class_names
+        lesion_prob = 1.0 - probs[0]
+        cls = np.argmax(probs[1:], axis=0).astype(np.uint8) + 1
+        labels = np.where(lesion_prob >= ic.probability_threshold, cls, 0).astype(np.uint8)
+        labels = clean_label_map(labels, len(names), voxel_ml, ic.min_component_ml)
+        stats = class_stats(labels, names, voxel_ml)
 
-        mask_path = out_dir / "mascara_lesao.nii.gz"
-        prob_path = out_dir / "probabilidade.nii.gz"
-        _save_like(ref, mask.astype(np.uint8), mask_path)
-        _save_like(ref, prob_orig, prob_path)
+        mask_path = out_dir / "mascara_classes.nii.gz"
+        _save_like(ref, labels, mask_path)
+        results = []
+        for i, name in enumerate(names, start=1):
+            prob_path = out_dir / f"probabilidade_{name}.nii.gz"
+            _save_like(ref, probs[i], prob_path)
+            st = stats[name]
+            results.append(ClassResult(name=name, volume_ml=st["volume_ml"], n_components=st["n_components"],
+                                       largest_component_ml=st["largest_component_ml"],
+                                       max_probability=float(probs[i].max()), probability_path=prob_path))
 
         warnings: list[str] = []
-        if stats["volume_ml"] == 0.0:
+        if not labels.any():
             warnings.append("Nenhuma região acima do limiar foi detectada.")
-        return Prediction(
-            mask_path=mask_path,
-            probability_path=prob_path,
-            volume_ml=stats["volume_ml"],
-            n_components=stats["n_components"],
-            largest_component_ml=stats["largest_component_ml"],
-            max_probability=float(prob_orig.max()),
-            runtime_s=time.perf_counter() - t0,
-            device=str(self.device),
-            warnings=warnings,
-        )
+        return Prediction(mask_path=mask_path, classes=results, runtime_s=time.perf_counter() - t0,
+                          device=str(self.device), warnings=warnings)
 
 
 def _save_like(ref: nib.Nifti1Image, array: np.ndarray, path: Path) -> None:

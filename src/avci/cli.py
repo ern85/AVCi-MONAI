@@ -45,7 +45,8 @@ def cmd_inspect_labels(a) -> int:
     dl = read_datalist(a.datalist)
     cases = dl["training"] + dl["validation"] + dl["test"]
     print(json.dumps(inspect_labels(cases, a.max_cases), indent=2, ensure_ascii=False))
-    print("\nDefina data.foreground_labels na configuração com os valores que representam a lesão de interesse.")
+    print("\nAjuste data.classes na configuração: quais valores correspondem a infarto agudo e quais a antigo.")
+    print("Valores não listados em nenhuma classe são tratados como fundo.")
     return 0
 
 
@@ -104,9 +105,15 @@ def cmd_predict(a) -> int:
         for w in vol.warnings:
             logging.warning(w)
         pred = predictor.predict(vol.nifti_path, out)
-    print(json.dumps({"volume_ml": pred.volume_ml, "componentes": pred.n_components,
-                      "mascara": str(pred.mask_path), "probabilidade": str(pred.probability_path),
-                      "tempo_s": round(pred.runtime_s, 2), "aviso": DISCLAIMER}, indent=2, ensure_ascii=False))
+    print(json.dumps({
+        "classes": {c.name: {"volume_ml": c.volume_ml, "componentes": c.n_components,
+                             "probabilidade": str(c.probability_path)} for c in pred.classes},
+        "volume_total_ml": pred.total_volume_ml,
+        "mascara": str(pred.mask_path),
+        "legenda_mascara": {0: "fundo", **{i: n for i, n in enumerate(predictor.cfg.data.class_names, 1)}},
+        "tempo_s": round(pred.runtime_s, 2),
+        "aviso": DISCLAIMER,
+    }, indent=2, ensure_ascii=False))
     return 0
 
 

@@ -27,14 +27,64 @@ def _check_triplet(name: str, value: list[float], positive: bool = True) -> list
     return out
 
 
+_NAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+
+
 @dataclass
 class DataConfig:
-    foreground_labels: list[int] = field(default_factory=lambda: [1])
+    """Classes de lesão. Cada classe agrupa um ou mais valores da máscara original.
+
+    Índice no modelo: 0 = fundo; 1..K = classes na ordem declarada.
+    Valores da máscara que não pertencem a nenhuma classe viram fundo.
+    `foreground_labels` é o formato antigo (v0.1, binário) e é convertido para uma classe "lesao".
+    """
+
+    classes: list[dict[str, Any]] = field(
+        default_factory=lambda: [
+            {"name": "agudo", "label_values": [1]},
+            {"name": "antigo", "label_values": [2]},
+        ]
+    )
+    foreground_labels: list[int] | None = None  # legado v0.1
 
     def validate(self) -> None:
-        if not self.foreground_labels or any(int(v) <= 0 for v in self.foreground_labels):
-            raise ConfigError("data.foreground_labels deve conter inteiros > 0")
-        self.foreground_labels = [int(v) for v in self.foreground_labels]
+        if self.foreground_labels is not None:
+            self.classes = [{"name": "lesao", "label_values": list(self.foreground_labels)}]
+            self.foreground_labels = None
+        if not self.classes:
+            raise ConfigError("data.classes deve declarar ao menos uma classe")
+        seen_values: dict[int, str] = {}
+        names: set[str] = set()
+        clean = []
+        for c in self.classes:
+            if set(c) - {"name", "label_values"}:
+                raise ConfigError(f"Chaves desconhecidas na classe {c!r}")
+            name = str(c.get("name", "")).strip()
+            if not name or set(name) - _NAME_OK:
+                raise ConfigError(f"Nome de classe inválido {name!r}: use minúsculas, números e '_'")
+            if name in names:
+                raise ConfigError(f"Classe repetida: {name}")
+            values = [int(v) for v in c.get("label_values", [])]
+            if not values or any(v <= 0 for v in values):
+                raise ConfigError(f"Classe {name}: label_values deve conter inteiros > 0")
+            for v in values:
+                if v in seen_values:
+                    raise ConfigError(f"Valor {v} aparece nas classes {seen_values[v]} e {name}")
+                seen_values[v] = name
+            names.add(name)
+            clean.append({"name": name, "label_values": values})
+        self.classes = clean
+
+    @property
+    def class_names(self) -> list[str]:
+        return [c["name"] for c in self.classes]
+
+    @property
+    def n_classes(self) -> int:
+        return len(self.classes)
+
+    def value_to_index(self) -> dict[int, int]:
+        return {v: i + 1 for i, c in enumerate(self.classes) for v in c["label_values"]}
 
 
 @dataclass
@@ -53,7 +103,7 @@ class PreprocessingConfig:
 class ModelConfig:
     name: str = "unet"
     in_channels: int = 1
-    out_channels: int = 2
+    out_channels: int | None = None  # derivado: 1 (fundo) + número de classes
     unet: dict[str, Any] = field(
         default_factory=lambda: {
             "channels": [16, 32, 64, 128, 256],
@@ -76,8 +126,6 @@ class ModelConfig:
             raise ConfigError(f"model.name desconhecido: {self.name!r} (use unet ou segresnet)")
         if self.in_channels != 1:
             raise ConfigError("Este piloto usa TC monocanal: model.in_channels deve ser 1")
-        if self.out_channels != 2:
-            raise ConfigError("Segmentação binária: model.out_channels deve ser 2 (fundo + lesão)")
         if self.name == "unet" and len(self.unet["channels"]) != len(self.unet["strides"]) + 1:
             raise ConfigError("model.unet: len(channels) deve ser len(strides) + 1")
 
@@ -87,7 +135,9 @@ class TrainConfig:
     roi_size: list[int] = field(default_factory=lambda: [160, 160, 32])
     batch_size: int = 2
     num_samples_per_volume: int = 4
-    pos_neg_ratio: list[float] = field(default_factory=lambda: [2, 1])
+    # Proporção de recortes centrados em cada classe: [fundo, classe1, classe2, ...].
+    # None => fundo 1 e cada classe 2 (favorece lesões, que ocupam poucos voxels).
+    crop_class_ratios: list[float] | None = None
     max_epochs: int = 300
     val_every: int = 5
     learning_rate: float = 3e-4
@@ -103,8 +153,10 @@ class TrainConfig:
             raise ConfigError("train.batch_size, max_epochs e val_every devem ser >= 1")
         if not 0.0 <= self.cache_rate <= 1.0:
             raise ConfigError("train.cache_rate deve estar entre 0 e 1")
-        if len(self.pos_neg_ratio) != 2 or min(self.pos_neg_ratio) < 0 or sum(self.pos_neg_ratio) <= 0:
-            raise ConfigError("train.pos_neg_ratio deve ser [pos, neg] com valores >= 0")
+        if self.crop_class_ratios is not None:
+            self.crop_class_ratios = [float(v) for v in self.crop_class_ratios]
+            if min(self.crop_class_ratios) < 0 or sum(self.crop_class_ratios) <= 0:
+                raise ConfigError("train.crop_class_ratios deve ter valores >= 0 e soma > 0")
 
 
 @dataclass
@@ -158,6 +210,18 @@ class Config:
             value = getattr(self, f.name)
             if is_dataclass(value):
                 value.validate()
+        expected = 1 + self.data.n_classes
+        if self.train.crop_class_ratios is None:
+            self.train.crop_class_ratios = [1.0] + [2.0] * self.data.n_classes
+        elif len(self.train.crop_class_ratios) != expected:
+            raise ConfigError(f"train.crop_class_ratios deve ter {expected} valores: [fundo, classes...]")
+        if self.model.out_channels is None:
+            self.model.out_channels = expected
+        elif self.model.out_channels != expected:
+            raise ConfigError(
+                f"model.out_channels={self.model.out_channels}, mas há {self.data.n_classes} classe(s): "
+                f"esperado {expected}. Remova out_channels da configuração para derivar automaticamente."
+            )
         return self
 
     def to_dict(self) -> dict[str, Any]:

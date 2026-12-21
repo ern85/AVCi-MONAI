@@ -45,6 +45,7 @@ class ModelInfo:
     environment: dict = field(default_factory=dict)
     device: str = ""
     config: dict = field(default_factory=dict)
+    class_names: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -121,6 +122,7 @@ class AnalysisService:
             environment=m.environment,
             device=str(self.predictor.device),
             config=m.cfg.to_dict(),
+            class_names=m.cfg.data.class_names,
         )
 
     # ------------------------------------------------------------------ análise
@@ -141,13 +143,10 @@ class AnalysisService:
                 with self._lock:
                     prediction = self._predict(ct.nifti_path, job_dir / "saida")
                 warnings += prediction.warnings
-                record.update(model_sha256=self.predictor.model.sha256, volume_ml=prediction.volume_ml,
-                              n_components=prediction.n_components, device=prediction.device)
-            display = load_display_volume(
-                ct.nifti_path,
-                prediction.mask_path if prediction else None,
-                prediction.probability_path if prediction else None,
-            )
+                record.update(model_sha256=self.predictor.model.sha256, device=prediction.device,
+                              volumes_ml={c.name: c.volume_ml for c in prediction.classes},
+                              components={c.name: c.n_components for c in prediction.classes})
+            display = load_display_volume(ct.nifti_path, prediction.mask_path if prediction else None)
             record.update(status="ok", warnings=warnings)
             return AnalysisResult(job_id, ct, display, prediction, warnings)
         except InputError as exc:

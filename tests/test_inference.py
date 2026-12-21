@@ -70,32 +70,56 @@ def test_prediction_matches_input_geometry(tmp_path, tiny_cfg):
     ref, m = nib.load(str(ct)), nib.load(str(pred.mask_path))
     assert m.shape == ref.shape
     np.testing.assert_allclose(m.affine, ref.affine, atol=1e-4)
-    probs = nib.load(str(pred.probability_path)).get_fdata()
-    assert probs.min() >= 0.0 and probs.max() <= 1.0
-    expected_ml = float(np.asarray(m.dataobj).sum()) * 0.7 * 0.9 * 4.5 / 1000
-    assert pred.volume_ml == pytest.approx(expected_ml, abs=1e-3)
+    labels = np.asarray(m.dataobj)
+    assert set(np.unique(labels)) <= {0, 1, 2}
+    assert [c.name for c in pred.classes] == ["agudo", "antigo"]
+    for i, c in enumerate(pred.classes, start=1):
+        probs = nib.load(str(c.probability_path)).get_fdata()
+        assert probs.shape == ref.shape
+        assert probs.min() >= 0.0 and probs.max() <= 1.0
+        expected_ml = float((labels == i).sum()) * 0.7 * 0.9 * 4.5 / 1000
+        assert c.volume_ml == pytest.approx(expected_ml, abs=1e-3)
+    assert pred.total_volume_ml == pytest.approx(sum(c.volume_ml for c in pred.classes), abs=1e-3)
 
 
 def test_prediction_is_deterministic(tmp_path, tiny_cfg, ct_nifti):
     p = Predictor.from_checkpoint(_ckpt(tmp_path, tiny_cfg), device="cpu")
     a = p.predict(ct_nifti, tmp_path / "a")
     b = p.predict(ct_nifti, tmp_path / "b")
-    np.testing.assert_array_equal(
-        nib.load(str(a.probability_path)).get_fdata(), nib.load(str(b.probability_path)).get_fdata()
-    )
+    for ca, cb in zip(a.classes, b.classes, strict=True):
+        np.testing.assert_array_equal(
+            nib.load(str(ca.probability_path)).get_fdata(), nib.load(str(cb.probability_path)).get_fdata()
+        )
 
 
-def test_render_overlay(tmp_path):
+def test_render_overlay_per_class(tmp_path):
     arr, lab = make_head_array()
     ct, mk = tmp_path / "ct.nii.gz", tmp_path / "mk.nii.gz"
     sitk.WriteImage(array_to_image(arr), str(ct))
     sitk.WriteImage(array_to_image(lab), str(mk))
     vol = load_display_volume(ct, mk)
-    k = vol.best_slice()
-    assert k in vol.lesion_slices()
-    with_ov = render_axial(vol, k, show_overlay=True)
-    without = render_axial(vol, k, show_overlay=False)
-    assert with_ov.dtype == np.uint8 and with_ov.shape[2] == 3
-    assert (with_ov != without).any()
-    # sem overlay a imagem é cinza (R == G == B fora das anotações de texto)
-    assert np.mean(without[..., 0] == without[..., 1]) > 0.98
+    k = vol.best_slice(1)
+    assert k in vol.lesion_slices(1)
+    both = render_axial(vol, k, show_overlay=True)
+    none = render_axial(vol, k, show_overlay=False)
+    only_old = render_axial(vol, k, show_overlay=True, visible_classes={2})
+    assert both.dtype == np.uint8 and both.shape[2] == 3
+    assert (both != none).any()
+    # cor do agudo (vermelho forte) presente com as duas classes, ausente quando só o antigo é exibido
+    red = lambda im: ((im[..., 0] > 200) & (im[..., 1] < 80) & (im[..., 2] < 80)).sum()  # noqa: E731
+    assert red(both) > 0 and red(only_old) == 0
+    assert np.mean(none[..., 0] == none[..., 1]) > 0.98
+
+
+def test_clean_label_map_per_class():
+    from avci.postprocess import class_stats, clean_label_map
+
+    lab = np.zeros((20, 20, 20), np.uint8)
+    lab[0:10, 0:10, 0:10] = 1
+    lab[12:20, 12:20, 12:20] = 2
+    lab[11, 0, 0] = 2  # ruído isolado da classe 2
+    out = clean_label_map(lab, n_classes=2, voxel_ml=0.001, min_component_ml=0.01)
+    st = class_stats(out, ["agudo", "antigo"], voxel_ml=0.001)
+    assert st["agudo"]["volume_ml"] == pytest.approx(1.0)
+    assert st["antigo"]["volume_ml"] == pytest.approx(0.512)
+    assert st["antigo"]["n_components"] == 1

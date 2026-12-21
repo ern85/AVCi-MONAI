@@ -32,18 +32,31 @@ def _dataset(items, transform, cache_rate: float, num_workers: int):
     return Dataset(items, transform=transform)
 
 
+def _fmt(v: float | None) -> str:
+    return "" if v is None or math.isnan(v) else f"{v:.5f}"
+
+
 @torch.inference_mode()
-def validate(network, loader, inferer, device, amp: bool) -> dict[str, float]:
+def validate(network, loader, inferer, device, amp: bool, class_names: list[str]) -> dict[str, float]:
+    """Dice por classe (média sobre casos) e a média entre classes, usada para escolher o melhor modelo.
+
+    Caso sem a classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0.
+    Assim a seleção do modelo também penaliza falsos positivos (ex.: marcar "agudo" onde só há antigo).
+    """
     network.eval()
-    scores = []
+    per_class: dict[str, list[float]] = {n: [] for n in class_names}
     for batch in loader:
         image = batch["image"].to(device)
         with torch.autocast(device_type=device.type, enabled=amp and device.type == "cuda"):
             logits = inferer(image, network)
         pred = logits.argmax(dim=1).cpu().numpy()
         gt = batch["label"][:, 0].cpu().numpy()
-        scores += [dice(p, g) for p, g in zip(pred, gt, strict=True)]
-    return {"val_dice": float(np.mean(scores)) if scores else float("nan"), "n_val": len(scores)}
+        for p, g in zip(pred, gt, strict=True):
+            for i, name in enumerate(class_names, start=1):
+                per_class[name].append(dice(p == i, g == i))
+    out = {f"dice_{n}": float(np.mean(v)) if v else float("nan") for n, v in per_class.items()}
+    out["val_dice"] = float(np.nanmean(list(out.values()))) if out else float("nan")
+    return out
 
 
 def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume: str | Path | None = None,
@@ -109,8 +122,9 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     new_file = not metrics_path.exists() or not resume
     with metrics_path.open("w" if new_file else "a", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
+        class_cols = [f"dice_{n}" for n in cfg.data.class_names]
         if new_file:
-            writer.writerow(["epoch", "train_loss", "val_dice", "lr", "seconds"])
+            writer.writerow(["epoch", "train_loss", "val_dice", *class_cols, "lr", "seconds"])
 
         for epoch in range(start_epoch, tr.max_epochs + 1):
             t0 = time.perf_counter()
@@ -129,24 +143,28 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
                 losses.append(float(loss.detach()))
             scheduler.step()
             train_loss = float(np.mean(losses))
-            val_dice = float("nan")
+            val_dice, val = float("nan"), {}
 
             if epoch % tr.val_every == 0 or epoch == tr.max_epochs:
-                val_dice = validate(network, val_loader, inferer, dev, tr.amp)["val_dice"]
+                val = validate(network, val_loader, inferer, dev, tr.amp, cfg.data.class_names)
+                val_dice = val["val_dice"]
                 if val_dice > best:
                     best, best_epoch, bad_evals = val_dice, epoch, 0
                     save_checkpoint(output_dir / "best.pt", network, cfg, train_info={
                         "epoch": epoch, "best_val_dice": best, "best_epoch": epoch, "split_hash": split_id,
+                        "val_dice_por_classe": {k[5:]: v for k, v in val.items() if k.startswith("dice_")},
                         "n_train": len(train_items), "n_val": len(val_items)})
                 else:
                     bad_evals += 1
 
             secs = time.perf_counter() - t0
-            writer.writerow([epoch, f"{train_loss:.5f}", "" if math.isnan(val_dice) else f"{val_dice:.5f}",
+            writer.writerow([epoch, f"{train_loss:.5f}", _fmt(val_dice), *[_fmt(val.get(c)) for c in class_cols],
                              f"{scheduler.get_last_lr()[0]:.3e}", f"{secs:.1f}"])
             fh.flush()
-            log.info("época %d | perda %.4f | Dice val %s | melhor %.4f (ép. %d) | %.0fs", epoch, train_loss,
-                     "-" if math.isnan(val_dice) else f"{val_dice:.4f}", best, best_epoch, secs)
+            detail = " ".join(f"{c[5:]}={val[c]:.3f}" for c in class_cols if c in val)
+            log.info("época %d | perda %.4f | Dice val %s %s | melhor %.4f (ép. %d) | %.0fs", epoch, train_loss,
+                     "-" if math.isnan(val_dice) else f"{val_dice:.4f}", f"({detail})" if detail else "",
+                     best, best_epoch, secs)
 
             save_checkpoint(output_dir / "last.pt", network, cfg,
                             train_info={"epoch": epoch, "best_val_dice": best, "best_epoch": best_epoch,

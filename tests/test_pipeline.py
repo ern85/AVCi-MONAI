@@ -15,8 +15,8 @@ from tests.conftest import array_to_image, make_head_array
 def dataset(tmp_path):
     img_dir, lab_dir = tmp_path / "imagens", tmp_path / "mascaras"
     for i in range(6):
-        arr, lab = make_head_array(seed=i)
-        lab[lab == 1] = 1 if i % 2 else 2  # mistura de valores, como no AISD
+        arr, lab = make_head_array(seed=i, old_lesion=bool(i % 2))
+        lab[lab == 2] = 5 if i % 3 == 0 else 2  # dois valores de máscara para "antigo", agrupados na config
         (img_dir / f"caso{i:02d}").mkdir(parents=True)
         (lab_dir / f"caso{i:02d}").mkdir(parents=True)
         sitk.WriteImage(array_to_image(arr), str(img_dir / f"caso{i:02d}" / "CT.nii.gz"))
@@ -54,7 +54,8 @@ def test_full_pipeline(tmp_path, dataset, tiny_cfg):
     dl = tmp_path / "data" / "datalist.json"
     assert main(["prepare", "--images-dir", str(img_dir), "--labels-dir", str(lab_dir),
                  "--val", "0.34", "--test", "0.17", "--out", str(dl)]) == 0
-    tiny_cfg.data.foreground_labels = [1, 2]
+    tiny_cfg.data.classes = [{"name": "agudo", "label_values": [1]}, {"name": "antigo", "label_values": [2, 5]}]
+    tiny_cfg.validate()
     cfg_path = tmp_path / "cfg.yaml"
     tiny_cfg.save(cfg_path)
 
@@ -77,12 +78,17 @@ def test_full_pipeline(tmp_path, dataset, tiny_cfg):
                  "--device", "cpu"]) == 0
     summary = json.loads((ev / "resumo_test.json").read_text())
     assert summary["n_casos"] >= 1
-    assert 0.0 <= summary["dice_medio_casos_com_lesao"] <= 1.0
+    assert set(summary["classes"]) == {"agudo", "antigo"}
+    assert 0.0 <= summary["classes"]["agudo"]["dice_medio"] <= 1.0
+    conf = np.array(summary["confusao_voxels"]["matriz"])
+    assert conf.shape == (3, 3) and conf.sum() > 0
+    header = (run / "metricas.csv").read_text().splitlines()[0]
+    assert "dice_agudo" in header and "dice_antigo" in header
 
     out = tmp_path / "pred"
     case = read_datalist(dl)["test"][0]["image"]
     assert main(["predict", "--checkpoint", str(run / "best.pt"), "--input", case, "--output", str(out),
                  "--device", "cpu"]) == 0
-    assert (out / "mascara_lesao.nii.gz").exists()
-    m = sitk.GetArrayFromImage(sitk.ReadImage(str(out / "mascara_lesao.nii.gz")))
-    assert set(np.unique(m)) <= {0, 1}
+    assert (out / "mascara_classes.nii.gz").exists()
+    m = sitk.GetArrayFromImage(sitk.ReadImage(str(out / "mascara_classes.nii.gz")))
+    assert set(np.unique(m)) <= {0, 1, 2}

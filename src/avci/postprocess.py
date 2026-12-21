@@ -45,3 +45,17 @@ def dice(pred: np.ndarray, gt: np.ndarray) -> float:
     if denom == 0:
         return 1.0
     return float(2.0 * np.logical_and(p, g).sum() / denom)
+
+
+def clean_label_map(labels: np.ndarray, n_classes: int, voxel_ml: float, min_component_ml: float) -> np.ndarray:
+    """Remove componentes pequenos de cada classe de um mapa de rótulos (0 = fundo)."""
+    labels = np.asarray(labels, dtype=np.uint8)
+    out = np.zeros_like(labels)
+    for c in range(1, n_classes + 1):
+        keep = remove_small_components(labels == c, voxel_ml, min_component_ml)
+        out[keep] = c
+    return out
+
+
+def class_stats(labels: np.ndarray, class_names: list[str], voxel_ml: float) -> dict[str, dict]:
+    return {name: lesion_stats(labels == i + 1, voxel_ml) for i, name in enumerate(class_names)}

@@ -14,8 +14,12 @@ import torch
 from avci.config import Config
 
 
-def make_head_array(shape_zyx=(16, 64, 64), lesion=True, seed=0) -> tuple[np.ndarray, np.ndarray]:
-    """Cabeça sintética em HU: ar, crânio, parênquima e (opcional) lesão hipodensa."""
+def make_head_array(shape_zyx=(16, 64, 64), lesion=True, old_lesion=True, seed=0) -> tuple[np.ndarray, np.ndarray]:
+    """Cabeça sintética em HU: ar, crânio, parênquima e lesões.
+
+    Rótulo 1 = infarto agudo (hipodensidade sutil, ~22 HU, hemisfério esquerdo da imagem).
+    Rótulo 2 = infarto antigo (densidade próxima ao líquor, ~8 HU, hemisfério oposto).
+    """
     rng = np.random.default_rng(seed)
     z, y, x = np.mgrid[: shape_zyx[0], : shape_zyx[1], : shape_zyx[2]]
     cz, cy, cx = (s / 2 for s in shape_zyx)
@@ -25,11 +29,16 @@ def make_head_array(shape_zyx=(16, 64, 64), lesion=True, seed=0) -> tuple[np.nda
     arr = np.full(shape_zyx, -1000.0, dtype=np.float32)
     arr[r < 1.0] = 700.0  # crânio
     arr[r < 0.8] = 35.0   # parênquima
+    brain = r < 0.8
     label = np.zeros(shape_zyx, dtype=np.uint8)
     if lesion:
         lr = ((x - cx * 1.3) / 6) ** 2 + ((y - cy) / 7) ** 2 + ((z - cz) / 3) ** 2
-        label[(lr < 1.0) & (r < 0.8)] = 1
-        arr[label == 1] = 20.0
+        label[(lr < 1.0) & brain] = 1
+        arr[label == 1] = 22.0
+    if old_lesion:
+        orr = ((x - cx * 0.7) / 4) ** 2 + ((y - cy * 0.8) / 5) ** 2 + ((z - cz) / 2.5) ** 2
+        label[(orr < 1.0) & brain] = 2
+        arr[label == 2] = 8.0
     arr += rng.normal(0, 3, size=shape_zyx).astype(np.float32)
     return arr, label
 

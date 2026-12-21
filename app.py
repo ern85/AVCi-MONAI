@@ -19,7 +19,7 @@ import gradio as gr  # noqa: E402
 from avci import __version__  # noqa: E402
 from avci.ingest import InputError  # noqa: E402
 from avci.service import AnalysisService  # noqa: E402
-from avci.viz import DEFAULT_WINDOW, WINDOW_PRESETS, render_axial  # noqa: E402
+from avci.viz import DEFAULT_WINDOW, WINDOW_PRESETS, color_hex, render_axial  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("avci.app")
@@ -43,6 +43,22 @@ DISCLAIMER = (
     "orientar diagnóstico ou tratamento. **Envie somente exames anonimizados.**"
 )
 
+CLASS_NAMES: list[str] = SERVICE.cfg.data.class_names
+PRETTY = {"agudo": "Infarto agudo", "antigo": "Infarto antigo", "lesao": "Lesão"}
+
+
+def pretty(name: str) -> str:
+    return PRETTY.get(name, name.replace("_", " ").capitalize())
+
+
+def legend_markdown() -> str:
+    chips = [
+        f'<span style="display:inline-block;width:12px;height:12px;background:{color_hex(i)};'
+        f'border-radius:2px;margin:0 4px -1px 10px"></span>{pretty(n)}'
+        for i, n in enumerate(CLASS_NAMES, start=1)
+    ]
+    return "**Legenda:**" + "".join(chips)
+
 
 def _model_markdown() -> str:
     info = SERVICE.model_info()
@@ -54,10 +70,13 @@ def _model_markdown() -> str:
         f"- SHA-256: `{info.sha256[:16]}…`",
         f"- Criado (UTC): {info.created_utc}",
         f"- Arquitetura: {info.config['model']['name']}",
+        f"- Classes: {', '.join(pretty(n) for n in info.class_names)}",
         f"- Dispositivo: {info.device}",
     ]
     if "best_val_dice" in ti:
-        lines.append(f"- Dice de validação: {ti['best_val_dice']:.3f} (época {ti.get('best_epoch')})")
+        lines.append(f"- Dice médio de validação: {ti['best_val_dice']:.3f} (época {ti.get('best_epoch')})")
+        for name, value in (ti.get("val_dice_por_classe") or {}).items():
+            lines.append(f"  - {pretty(name)}: {value:.3f}")
     else:
         lines.insert(0, "⚠️ **Checkpoint sem métricas de validação — provavelmente não treinado. "
                         "Resultados não têm significado.**")
@@ -71,7 +90,11 @@ def _untrained_model() -> bool:
     return info.available and "best_val_dice" not in info.train_info
 
 
-def analyze(file_obj, state):
+def _visible(selected: list[str] | None) -> set[int]:
+    return {i for i, n in enumerate(CLASS_NAMES, start=1) if pretty(n) in (selected or [])}
+
+
+def analyze(file_obj, state, window, selected):
     if file_obj is None:
         raise gr.Error("Selecione um arquivo primeiro.")
     path = file_obj if isinstance(file_obj, str) else getattr(file_obj, "name", None)
@@ -96,34 +119,45 @@ def analyze(file_obj, state):
     if p is not None:
         if _untrained_model():
             blocks.insert(0, "⚠️ **Modelo sem métricas de validação: este resultado não tem significado.**")
-        blocks.append(f"### Volume segmentado: **{p.volume_ml:.1f} mL**")
-        blocks.append("\n".join([
-            f"- Regiões separadas: {p.n_components} (maior: {p.largest_component_ml:.1f} mL)",
-            f"- Probabilidade máxima: {p.max_probability:.2f}",
-            f"- Cortes com lesão: {len(res.display.lesion_slices())}",
-            f"- Tempo: {p.runtime_s:.1f} s em {p.device}",
-        ]))
-        files = [str(p.mask_path), str(p.probability_path)]
+        rows = ["| Classe | Volume (mL) | Regiões | Cortes |", "|---|---:|---:|---:|"]
+        for i, c in enumerate(p.classes, start=1):
+            rows.append(
+                f'| <span style="color:{color_hex(i)}">■</span> {pretty(c.name)} | **{c.volume_ml:.1f}** | '
+                f"{c.n_components} | {len(res.display.lesion_slices(i))} |"
+            )
+        blocks.append("\n".join(rows))
+        blocks.append(
+            "Maior região: " + "; ".join(f"{pretty(c.name).lower()} {c.largest_component_ml:.1f} mL" for c in p.classes)
+            + f"  \nTempo: {p.runtime_s:.1f} s em {p.device}"
+        )
+        files = [str(p.mask_path)] + [str(c.probability_path) for c in p.classes]
     else:
         blocks.append("_Somente visualização (nenhum modelo carregado)._")
 
-    k = res.display.best_slice()
-    img = render_axial(res.display, k, DEFAULT_WINDOW, True)
+    first = res.display.best_slice(1)
+    k = first if first is not None else res.display.best_slice()
+    img = render_axial(res.display, k, window, True, _visible(selected))
     slider = gr.Slider(minimum=1, maximum=res.display.n_slices, value=k + 1, step=1, interactive=True)
     return res.display, img, slider, "\n\n".join(blocks), files
 
 
-def redraw(state, k, window, overlay):
+def redraw(state, k, window, selected):
     if state is None:
         return None
-    return render_axial(state, int(k) - 1, window, overlay)
+    return render_axial(state, int(k) - 1, window, True, _visible(selected))
 
 
-def jump_to_lesion(state, window, overlay):
-    if state is None:
-        return gr.Slider(), None
-    k = state.best_slice()
-    return gr.Slider(value=k + 1), render_axial(state, k, window, overlay)
+def make_jump(class_index: int):
+    def jump(state, window, selected):
+        if state is None:
+            return gr.Slider(), None
+        k = state.best_slice(class_index)
+        if k is None:
+            gr.Info(f"Nenhuma região de {pretty(CLASS_NAMES[class_index - 1]).lower()} neste exame.")
+            return gr.Slider(), gr.Image()
+        return gr.Slider(value=k + 1), render_axial(state, k, window, True, _visible(selected))
+
+    return jump
 
 
 with gr.Blocks(title="Piloto AVCi · MONAI", delete_cache=(1800, 3600), analytics_enabled=False) as demo:
@@ -132,32 +166,37 @@ with gr.Blocks(title="Piloto AVCi · MONAI", delete_cache=(1800, 3600), analytic
     gr.Markdown(DISCLAIMER)
 
     with gr.Tab("Análise"), gr.Row():
-        with gr.Column(scale=1, min_width=320):
+        with gr.Column(scale=1, min_width=340):
             upload = gr.File(label="Exame de TC (.nii, .nii.gz ou .zip com série DICOM)",
                              file_types=[".nii", ".gz", ".zip"], type="filepath")
             run_btn = gr.Button("Analisar", variant="primary")
             results = gr.Markdown()
-            downloads = gr.File(label="Downloads (máscara e probabilidade, NIfTI)", file_count="multiple",
-                                interactive=False)
+            downloads = gr.File(label="Downloads (máscara de classes e probabilidades, NIfTI)",
+                                file_count="multiple", interactive=False)
             with gr.Accordion("Modelo", open=False):
                 gr.Markdown(_model_markdown())
         with gr.Column(scale=2):
             viewer = gr.Image(label="Corte axial (direita do paciente à esquerda)", type="numpy",
                               interactive=False, height=560)
+            gr.Markdown(legend_markdown())
             slider = gr.Slider(1, 2, value=1, step=1, label="Corte", interactive=False)
             with gr.Row():
                 window = gr.Dropdown(list(WINDOW_PRESETS), value=DEFAULT_WINDOW, label="Janela")
-                overlay = gr.Checkbox(value=True, label="Mostrar segmentação")
-                jump = gr.Button("Ir para maior área de lesão")
+                shown = gr.CheckboxGroup([pretty(n) for n in CLASS_NAMES],
+                                         value=[pretty(n) for n in CLASS_NAMES], label="Mostrar")
+            with gr.Row():
+                jump_buttons = [gr.Button(f"Ir para maior área: {pretty(n).lower()}", size="sm")
+                                for n in CLASS_NAMES]
 
     with gr.Tab("Como usar"):
         gr.Markdown(Path(__file__).with_name("docs").joinpath("COMO_USAR_APP.md").read_text(encoding="utf-8"))
 
-    run_btn.click(analyze, [upload, state], [state, viewer, slider, results, downloads],
+    run_btn.click(analyze, [upload, state, window, shown], [state, viewer, slider, results, downloads],
                   concurrency_limit=1, concurrency_id="gpu")
-    for comp in (slider, window, overlay):
-        comp.change(redraw, [state, slider, window, overlay], viewer, show_progress="hidden")
-    jump.click(jump_to_lesion, [state, window, overlay], [slider, viewer])
+    for comp in (slider, window, shown):
+        comp.change(redraw, [state, slider, window, shown], viewer, show_progress="hidden")
+    for idx, btn in enumerate(jump_buttons, start=1):
+        btn.click(make_jump(idx), [state, window, shown], [slider, viewer])
 
 
 if __name__ == "__main__":

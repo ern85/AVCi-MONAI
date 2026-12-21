@@ -6,7 +6,7 @@ Por isso existe uma só função `base_transforms`, usada por todos.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Mapping
 
 import numpy as np
 import torch
@@ -19,7 +19,7 @@ from monai.transforms import (
     MapTransform,
     Orientationd,
     RandAffined,
-    RandCropByPosNegLabeld,
+    RandCropByLabelClassesd,
     RandFlipd,
     RandGaussianNoised,
     RandScaleIntensityd,
@@ -32,12 +32,15 @@ from monai.transforms import (
 from avci.config import Config
 
 
-class BinarizeLabeld(MapTransform):
-    """Converte a máscara em binária: 1 se o valor estiver em `foreground`, senão 0."""
+class MapLabelsd(MapTransform):
+    """Converte valores da máscara original em índices de classe (0 = fundo, 1..K = classes).
 
-    def __init__(self, keys: KeysCollection, foreground: Sequence[int], allow_missing_keys: bool = False):
+    Valores fora do mapeamento viram 0. Ex.: {1: 1, 2: 2, 5: 1} agrupa os valores 1 e 5 na classe 1.
+    """
+
+    def __init__(self, keys: KeysCollection, mapping: Mapping[int, int], allow_missing_keys: bool = False):
         super().__init__(keys, allow_missing_keys)
-        self.foreground = [int(v) for v in foreground]
+        self.mapping = {int(k): int(v) for k, v in mapping.items()}
 
     def __call__(self, data: Mapping[Hashable, object]) -> dict:
         d = dict(data)
@@ -45,11 +48,16 @@ class BinarizeLabeld(MapTransform):
             lab = d[key]
             if isinstance(lab, torch.Tensor):
                 # Operações em MetaTensor preservam afim e histórico de transformações.
-                values = torch.tensor(self.foreground, dtype=torch.float32, device=lab.device)
-                d[key] = torch.isin(torch.round(lab.float()), values).to(torch.uint8)
+                src = torch.round(lab.float())
+                out = torch.zeros_like(src, dtype=torch.uint8)
+                for value, idx in self.mapping.items():
+                    out[src == value] = idx
             else:
-                arr = np.rint(np.asarray(lab))
-                d[key] = np.isin(arr, self.foreground).astype(np.uint8)
+                src = np.rint(np.asarray(lab))
+                out = np.zeros(src.shape, dtype=np.uint8)
+                for value, idx in self.mapping.items():
+                    out[src == value] = idx
+            d[key] = out
         return d
 
 
@@ -66,7 +74,7 @@ def base_transforms(cfg: Config, with_label: bool) -> list:
         ScaleIntensityRanged(keys=["image"], a_min=p.hu_min, a_max=p.hu_max, b_min=0.0, b_max=1.0, clip=True),
     ]
     if with_label:
-        t.append(BinarizeLabeld(keys=["label"], foreground=cfg.data.foreground_labels))
+        t.append(MapLabelsd(keys=["label"], mapping=cfg.data.value_to_index()))
     t.append(EnsureTyped(keys=keys, dtype=[torch.float32] + ([torch.uint8] if with_label else [])))
     return t
 
@@ -86,16 +94,16 @@ def train_transforms(cfg: Config) -> Compose:
         base_transforms(cfg, with_label=True)
         + [
             SpatialPadd(keys=keys, spatial_size=tr.roi_size),
-            RandCropByPosNegLabeld(
+            RandCropByLabelClassesd(
                 keys=keys,
                 label_key="label",
                 spatial_size=tr.roi_size,
-                pos=tr.pos_neg_ratio[0],
-                neg=tr.pos_neg_ratio[1],
+                ratios=tr.crop_class_ratios,
+                num_classes=cfg.data.n_classes + 1,
                 num_samples=tr.num_samples_per_volume,
                 image_key="image",
                 image_threshold=0.0,
-                allow_smaller=False,
+                warn=False,  # volumes sem alguma classe são normais (ex.: só infarto agudo)
             ),
             # Espelhamento esquerda-direita: o cérebro é aproximadamente simétrico.
             RandFlipd(keys=keys, prob=0.5, spatial_axis=0),
