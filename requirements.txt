@@ -7,6 +7,6 @@ SimpleITK==2.6.0
 nibabel==5.5.0
 scipy==1.18.1
 PyYAML==6.0.3
-pillow==13.0.0.post1
+pillow==13.0.0
 gradio==6.34.0
 huggingface_hub==2.8.0
