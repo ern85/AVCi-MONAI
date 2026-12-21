@@ -167,6 +167,9 @@ class InferenceConfig:
     probability_threshold: float = 0.5
     min_component_ml: float = 0.05
     amp: bool = True
+    # Inferência extra com a imagem espelhada (esquerda-direita). A média das duas é o resultado
+    # e a discordância entre elas é o mapa de incerteza. Dobra o tempo de inferência.
+    flip_tta: bool = False
 
     def validate(self) -> None:
         self.roi_size = [int(v) for v in _check_triplet("inference.roi_size", self.roi_size)]

@@ -11,7 +11,27 @@
 5. Em **Mostrar**, ligue ou desligue cada classe. Troque a **janela**: a *AVC estreito (L32/W8)* realça hipodensidades sutis.
 6. Baixe os resultados (mesma geometria do exame; abrem sobrepostos no 3D Slicer ou ITK-SNAP):
    - `mascara_classes.nii.gz`: 0 = fundo, 1 = agudo, 2 = antigo;
-   - `probabilidade_agudo.nii.gz` e `probabilidade_antigo.nii.gz`: probabilidade de 0 a 1 por voxel.
+   - `probabilidade_infarto.nii.gz`, `probabilidade_agudo.nii.gz` e `probabilidade_antigo.nii.gz`: probabilidade de 0 a 1 por voxel;
+   - `incerteza.nii.gz`: discordância entre a análise normal e a espelhada;
+   - `relatorio_processamento.json`: relatório completo do processamento.
+
+### Relatório do processamento e explicabilidade (XAI)
+
+Abaixo do visualizador, a caixa **Relatório do processamento e explicabilidade** tem quatro abas:
+
+- **Explicação do resultado**
+  - *Estabilidade da predição*: o exame é analisado normal e espelhado; onde as duas respostas discordam, o modelo está instável. Veja onde isso acontece com a sobreposição **Incerteza (TTA)**.
+  - *Comparação com o hemisfério oposto*: densidade média (HU) de cada região comparada com a região espelhada no outro hemisfério, o mesmo raciocínio visual usado na leitura da TC.
+- **Processamento**: cada etapa executada, com o que foi feito, os parâmetros usados e o tempo gasto.
+- **Modelo**: arquitetura, número de parâmetros, hash dos pesos, dados e algoritmo de treino, métricas de validação.
+- **Relatório completo (JSON)**: tudo acima em formato estruturado. O arquivo `relatorio_processamento.json` também fica nos downloads, para anexar a trabalhos acadêmicos.
+
+Sobreposições do visualizador:
+- **Segmentação**: classes em cores (vermelho = agudo, azul = antigo);
+- **Probabilidade de infarto**: mapa de calor de 0 a 1;
+- **Incerteza (TTA)**: mapa de calor da discordância entre a análise normal e a espelhada.
+
+A incerteza indica *estabilidade*, não a chance de o resultado estar certo: um modelo pode errar de forma estável.
 
 ### O que o app recusa (de propósito)
 

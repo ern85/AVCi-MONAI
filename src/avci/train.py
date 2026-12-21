@@ -85,6 +85,20 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     split_id = datalist.get("meta", {}).get("split_hash", "desconhecido")
     log.info("Dispositivo: %s | treino: %d | validação: %d | split %s", dev, len(train_items), len(val_items), split_id)
 
+    meta = datalist.get("meta", {})
+    provenance = {
+        "dataset": meta.get("dataset_name", "não informado"),
+        "divisao": {k: meta.get(k) for k in ("seed", "val_frac", "test_frac")},
+        "n_casos": {"treino": len(train_items), "validacao": len(val_items), "teste": len(datalist.get("test", []))},
+        "perda": "DiceCELoss (Dice + entropia cruzada, softmax, sem o fundo no Dice)",
+        "otimizador": f"AdamW (lr={tr.learning_rate}, weight_decay={tr.weight_decay})",
+        "agendador_lr": f"CosineAnnealingLR (T_max={tr.max_epochs})",
+        "recorte_treino": {"tamanho": tr.roi_size, "por_volume": tr.num_samples_per_volume,
+                           "proporcao_classes": tr.crop_class_ratios},
+        "aumentos_de_dados": "espelhamento E-D, rotação axial ±15°, escala ±10%, intensidade, ruído gaussiano",
+        "selecao_do_modelo": "maior Dice médio de validação entre as classes",
+        "semente": cfg.seed,
+    }
     cfg.save(output_dir / "config_usada.yaml")
     (output_dir / "ambiente.json").write_text(json.dumps(environment_info(), indent=2), encoding="utf-8")
 
@@ -153,7 +167,7 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
                     save_checkpoint(output_dir / "best.pt", network, cfg, train_info={
                         "epoch": epoch, "best_val_dice": best, "best_epoch": epoch, "split_hash": split_id,
                         "val_dice_por_classe": {k[5:]: v for k, v in val.items() if k.startswith("dice_")},
-                        "n_train": len(train_items), "n_val": len(val_items)})
+                        "n_train": len(train_items), "n_val": len(val_items), "procedencia": provenance})
                 else:
                     bad_evals += 1
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "avci-monai-pilot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Piloto de pesquisa: segmentação de AVC isquêmico (AVCi) em TC sem contraste com MONAI. NÃO é dispositivo médico."
 readme = "README.md"
 requires-python = ">=3.10,<3.14"

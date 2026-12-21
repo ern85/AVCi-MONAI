@@ -32,7 +32,8 @@ def cmd_prepare(a) -> int:
             logging.error("Corrija as inconsistências (ou use --skip-geometry-check por sua conta e risco).")
             return 2
     split = split_cases(cases, a.val, a.test, a.seed)
-    write_datalist(split, Path(a.out), meta={"seed": a.seed, "val_frac": a.val, "test_frac": a.test,
+    write_datalist(split, Path(a.out), meta={"dataset_name": a.dataset_name, "seed": a.seed,
+                                              "val_frac": a.val, "test_frac": a.test,
                                               "images_dir": str(a.images_dir), "labels_dir": str(a.labels_dir)})
     logging.info("Datalist gravado em %s: treino=%d validação=%d teste=%d", a.out,
                  len(split["training"]), len(split["validation"]), len(split["test"]))
@@ -142,6 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--test", type=float, default=0.15)
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--out", default="data/datalist.json")
+    s.add_argument("--dataset-name", default="não informado", help="ex.: AISD (gravado no checkpoint)")
     s.add_argument("--skip-geometry-check", action="store_true")
     s.set_defaults(func=cmd_prepare)
 

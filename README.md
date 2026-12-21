@@ -2,6 +2,8 @@
 
 Ambiente de teste com interface web para **segmentação de AVC isquêmico (AVCi) em TC de crânio sem contraste**, construído sobre o MONAI. O modelo separa **infarto agudo** (AVC atual) de **infarto antigo** (sequela de AVC anterior).
 
+Cada análise gera um **relatório de processamento e explicabilidade (XAI)**: modelo e pesos usados, cada etapa com parâmetros e tempo, mapa de incerteza e comparação de densidade com o hemisfério oposto.
+
 **Roda localmente, sem GPU e sem custo:** ver [`docs/RODAR_LOCAL.md`](docs/RODAR_LOCAL.md). Análise de um exame em ~4 s na CPU.
 
 > ⚠️ **Ferramenta de pesquisa.** Não é dispositivo médico, não foi validada clinicamente e não deve orientar diagnóstico ou tratamento. Nesta fase: **somente dados públicos ou anonimizados.**
@@ -22,7 +24,9 @@ src/avci/
   data.py               Pareamento imagem/máscara, checagem de geometria, divisão por paciente
   train.py              Treino reprodutível, com retomada e parada antecipada
   evaluate.py           Avaliação com o MESMO caminho de inferência do app (Dice, IC95%, volume, detecção)
-  service.py            Camada de serviço do app + trilha de auditoria (sem dados pessoais)
+  service.py            Camada de serviço do app + relatório de processamento + auditoria (sem dados pessoais)
+  explain.py            Explicabilidade: registro de etapas, incerteza por espelhamento, comparação hemisférica
+  report_md.py          Apresentação do relatório na interface
   viz.py                Cortes axiais com janelas de HU e sobreposição
   cli.py                Comando `avci` (prepare, inspect-labels, convert-dicom, train, evaluate, predict, info)
 configs/baseline.yaml   Configuração completa (para GPU)
@@ -120,13 +124,15 @@ Use uma VM GPU (ex.: shape A10). O programa *Oracle for Research* oferece um *Re
 - **Avaliação = app:** `avci evaluate` chama o mesmo `Predictor` usado pela interface.
 - **Alerta visível** quando o checkpoint não tem métricas de validação (modelo não treinado).
 - **Classes declaradas na configuração**, com checagem de valores duplicados; métricas, volumes e cores separados por classe; matriz de confusão agudo × antigo na avaliação.
+- **Explicabilidade rastreável:** cada análise gera `relatorio_processamento.json` com entrada (hash), modelo (hash dos pesos, procedência do treino), etapas, parâmetros, tempos, resultado, incerteza e comparação hemisférica.
 - **Teste de sanidade de aprendizado:** em dados sintéticos, o pipeline atingiu Dice de validação > 0,99 nas duas classes, sem confundir agudo com antigo. Isso valida o código, não o desempenho em TC real.
 - **Versões fixadas** (`requirements.txt`). MONAI 1.6 não funciona com PyTorch ≥ 2.16; isso foi detectado ao montar este ambiente.
 
 ## 7. Limitações conhecidas desta versão
 
 - Sem *skull-stripping*: o modelo pode marcar regiões fora do parênquima. A equipe vencedora do ISLES'24 destacou o pré-processamento (incluindo remoção do crânio) como fator decisivo.
-- Visualização só axial. Os mapas de probabilidade são exportados, mas ainda não são exibidos.
+- Visualização só axial.
+- A incerteza por espelhamento mede estabilidade, não probabilidade de acerto; a comparação hemisférica depende de uma linha média estimada e é sensível à rotação da cabeça.
 - Um modelo, sem *ensemble* nem calibração de limiar.
 - A fase subaguda tem aspecto intermediário e deve concentrar os erros de classe (agudo x antigo); a avaliação reporta essa confusão voxel a voxel.
 - Os valores de máscara de cada classe em `data.classes` são provisórios até a conferência no AISD.
@@ -134,7 +140,8 @@ Use uma VM GPU (ex.: shape A10). O programa *Oracle for Research* oferece um *Re
 
 ## 8. Próximas versões (sugestão)
 
-- **v0.2 (esta versão):** separação entre infarto agudo e antigo; execução local sem GPU (`local_cpu.yaml`).
-- **v0.3:** máscara cerebral (*skull-strip*) no pré e no pós-processamento; visualização da probabilidade; vistas coronal e sagital.
-- **v0.4:** validação externa no ISLES'24 (NCCT); calibração do limiar; *ensemble* de 5 *folds*.
-- **v0.5:** visualizador 3D no navegador (NiiVue); relatório PDF por exame; integração MONAI Label para correção de máscaras pelos especialistas.
+- **v0.2:** separação entre infarto agudo e antigo; execução local sem GPU (`local_cpu.yaml`).
+- **v0.3 (esta versão):** relatório de processamento e explicabilidade (XAI): etapas com tempos, procedência do modelo, mapa de probabilidade, incerteza por espelhamento, comparação hemisférica.
+- **v0.4:** máscara cerebral (*skull-strip*) no pré e no pós-processamento; visualização da probabilidade; vistas coronal e sagital.
+- **v0.5:** mapas de saliência (Grad-CAM / oclusão) com teste de sanidade, quando houver modelo treinado em TC real; validação externa no ISLES'24 (NCCT); calibração do limiar; *ensemble* de 5 *folds*.
+- **v0.6:** visualizador 3D no navegador (NiiVue); relatório PDF por exame; integração MONAI Label para correção de máscaras pelos especialistas.

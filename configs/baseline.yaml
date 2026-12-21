@@ -61,6 +61,8 @@ inference:
   probability_threshold: 0.5
   min_component_ml: 0.05     # remove componentes menores que isto (mL)
   amp: true
+  # Explicabilidade: segunda inferência com a imagem espelhada -> mapa de incerteza (dobra o tempo)
+  flip_tta: true
 
 input_limits:
   min_slices: 10
