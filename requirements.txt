@@ -1,0 +1,12 @@
+# Versões exatas testadas (reprodutibilidade). Atualize de forma deliberada e rode os testes.
+# ATENÇÃO: MONAI 1.6 não funciona com torch >= 2.16 (removeu torch.jit.interface).
+torch==2.8.0
+monai==1.6.2
+numpy==2.5.3
+SimpleITK==2.6.0
+nibabel==5.5.0
+scipy==1.18.1
+PyYAML==6.0.3
+pillow==13.0.0.post1
+gradio==6.34.0
+huggingface_hub==2.8.0

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "avci-monai-pilot"
+version = "0.1.0"
+description = "Piloto de pesquisa: segmentação de AVC isquêmico (AVCi) em TC sem contraste com MONAI. NÃO é dispositivo médico."
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "Apache-2.0" }
+# Faixas compatíveis testadas. Versões exatas para reprodutibilidade: requirements.txt
+dependencies = [
+    "torch>=2.4,<2.9",          # MONAI 1.6 quebra com torch>=2.16 (torch.jit.interface removido)
+    "monai>=1.5,<1.7",
+    "numpy>=1.26,<3",
+    "SimpleITK>=2.3,<3",
+    "nibabel>=5.2,<6",
+    "scipy>=1.11,<2",
+    "pyyaml>=6,<7",
+    "pillow>=10,<14",
+]
+
+[project.optional-dependencies]
+app = ["gradio>=5.30,<7", "huggingface_hub>=0.30"]
+dev = ["pytest>=8", "ruff>=0.6", "pydicom>=2.4"]
+
+[project.scripts]
+avci = "avci.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = ["notebooks", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["E501"]

@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+# dados e resultados nunca vão para o git
+data/
+runs/
+logs/
+dist/
+models/*.pt
+*.nii
+*.nii.gz
+*.dcm
+*.zip

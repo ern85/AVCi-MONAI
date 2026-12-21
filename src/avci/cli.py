@@ -1,0 +1,193 @@
+"""Linha de comando: `avci <subcomando> --help`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import tempfile
+from pathlib import Path
+
+DISCLAIMER = "Ferramenta de PESQUISA. Não é dispositivo médico e não deve orientar decisões clínicas."
+
+
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
+
+
+def cmd_prepare(a) -> int:
+    from avci.data import check_geometry, pair_cases, split_cases, write_datalist
+
+    cases, problems = pair_cases(Path(a.images_dir), Path(a.labels_dir), a.image_pattern, a.label_pattern,
+                                 a.id_mode, a.id_regex)
+    for p in problems:
+        logging.warning("Pareamento: %s", p)
+    if not a.skip_geometry_check:
+        geo = check_geometry(cases)
+        for p in geo:
+            logging.error("Geometria: %s", p)
+        if geo:
+            logging.error("Corrija as inconsistências (ou use --skip-geometry-check por sua conta e risco).")
+            return 2
+    split = split_cases(cases, a.val, a.test, a.seed)
+    write_datalist(split, Path(a.out), meta={"seed": a.seed, "val_frac": a.val, "test_frac": a.test,
+                                              "images_dir": str(a.images_dir), "labels_dir": str(a.labels_dir)})
+    logging.info("Datalist gravado em %s: treino=%d validação=%d teste=%d", a.out,
+                 len(split["training"]), len(split["validation"]), len(split["test"]))
+    return 0
+
+
+def cmd_inspect_labels(a) -> int:
+    from avci.data import inspect_labels, read_datalist
+
+    dl = read_datalist(a.datalist)
+    cases = dl["training"] + dl["validation"] + dl["test"]
+    print(json.dumps(inspect_labels(cases, a.max_cases), indent=2, ensure_ascii=False))
+    print("\nDefina data.foreground_labels na configuração com os valores que representam a lesão de interesse.")
+    return 0
+
+
+def cmd_convert_dicom(a) -> int:
+    import SimpleITK as sitk
+
+    from avci.config import Config
+    from avci.ingest import InputError, read_dicom_series, validate_geometry
+
+    limits = Config.load(a.config).input_limits if a.config else Config().input_limits
+    root, out = Path(a.input), Path(a.output)
+    out.mkdir(parents=True, exist_ok=True)
+    case_dirs = sorted(p for p in root.iterdir() if p.is_dir())
+    ok = 0
+    for d in case_dirs:
+        try:
+            image, warnings = read_dicom_series(d, limits)
+            validate_geometry(image, limits)
+            for w in warnings:
+                logging.warning("%s: %s", d.name, w)
+            for k in image.GetMetaDataKeys():
+                image.EraseMetaData(k)
+            sitk.WriteImage(sitk.Cast(image, sitk.sitkFloat32), str(out / f"{d.name}.nii.gz"), useCompression=True)
+            ok += 1
+        except InputError as exc:
+            logging.error("%s: %s", d.name, exc)
+    logging.info("Convertidos %d/%d casos para %s", ok, len(case_dirs), out)
+    return 0 if ok == len(case_dirs) else 1
+
+
+def cmd_train(a) -> int:
+    from avci.config import Config
+    from avci.train import train
+
+    best = train(Config.load(a.config), a.datalist, a.output, resume=a.resume, device=a.device)
+    logging.info("Melhor checkpoint: %s", best)
+    return 0
+
+
+def cmd_evaluate(a) -> int:
+    from avci.evaluate import evaluate
+
+    summary = evaluate(a.checkpoint, a.datalist, a.output, split=a.split, device=a.device)
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_predict(a) -> int:
+    from avci.inference import Predictor
+    from avci.ingest import load_ct
+
+    predictor = Predictor.from_checkpoint(a.checkpoint, device=a.device, expected_sha256=a.sha256)
+    out = Path(a.output)
+    with tempfile.TemporaryDirectory() as tmp:
+        vol = load_ct(a.input, tmp, predictor.cfg.input_limits)
+        for w in vol.warnings:
+            logging.warning(w)
+        pred = predictor.predict(vol.nifti_path, out)
+    print(json.dumps({"volume_ml": pred.volume_ml, "componentes": pred.n_components,
+                      "mascara": str(pred.mask_path), "probabilidade": str(pred.probability_path),
+                      "tempo_s": round(pred.runtime_s, 2), "aviso": DISCLAIMER}, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_info(a) -> int:
+    from avci.model import load_checkpoint
+
+    m = load_checkpoint(a.checkpoint)
+    print(json.dumps({"sha256": m.sha256, "criado_utc": m.created_utc, "ambiente": m.environment,
+                      "treino": m.train_info, "config": m.cfg.to_dict()}, indent=2, ensure_ascii=False))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="avci", description=f"Piloto MONAI para AVCi em TC. {DISCLAIMER}")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("prepare", help="pareia imagens/máscaras, checa geometria e divide por paciente")
+    s.add_argument("--images-dir", required=True)
+    s.add_argument("--labels-dir", required=True)
+    s.add_argument("--image-pattern", default="**/*.nii.gz")
+    s.add_argument("--label-pattern", default="**/*.nii.gz")
+    s.add_argument("--id-mode", choices=["parent", "stem"], default="parent")
+    s.add_argument("--id-regex", help="regex com 1 grupo para extrair o ID do caminho relativo")
+    s.add_argument("--val", type=float, default=0.15)
+    s.add_argument("--test", type=float, default=0.15)
+    s.add_argument("--seed", type=int, default=42)
+    s.add_argument("--out", default="data/datalist.json")
+    s.add_argument("--skip-geometry-check", action="store_true")
+    s.set_defaults(func=cmd_prepare)
+
+    s = sub.add_parser("inspect-labels", help="mostra os valores presentes nas máscaras")
+    s.add_argument("--datalist", required=True)
+    s.add_argument("--max-cases", type=int)
+    s.set_defaults(func=cmd_inspect_labels)
+
+    s = sub.add_parser("convert-dicom", help="converte pastas de casos DICOM em NIfTI (uma pasta por caso)")
+    s.add_argument("--input", required=True)
+    s.add_argument("--output", required=True)
+    s.add_argument("--config")
+    s.set_defaults(func=cmd_convert_dicom)
+
+    s = sub.add_parser("train", help="treina o modelo")
+    s.add_argument("--config", default="configs/baseline.yaml")
+    s.add_argument("--datalist", required=True)
+    s.add_argument("--output", required=True)
+    s.add_argument("--resume", help="caminho para last.pt para retomar")
+    s.add_argument("--device")
+    s.set_defaults(func=cmd_train)
+
+    s = sub.add_parser("evaluate", help="avalia um checkpoint com o mesmo pipeline do app")
+    s.add_argument("--checkpoint", required=True)
+    s.add_argument("--datalist", required=True)
+    s.add_argument("--output", required=True)
+    s.add_argument("--split", default="test", choices=["training", "validation", "test"])
+    s.add_argument("--device")
+    s.set_defaults(func=cmd_evaluate)
+
+    s = sub.add_parser("predict", help="segmenta um exame (.nii/.nii.gz/.zip DICOM)")
+    s.add_argument("--checkpoint", required=True)
+    s.add_argument("--input", required=True)
+    s.add_argument("--output", required=True)
+    s.add_argument("--sha256", help="SHA-256 esperado do checkpoint")
+    s.add_argument("--device")
+    s.set_defaults(func=cmd_predict)
+
+    s = sub.add_parser("info", help="mostra metadados de um checkpoint")
+    s.add_argument("--checkpoint", required=True)
+    s.set_defaults(func=cmd_info)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    _setup_logging(args.verbose)
+    try:
+        return int(args.func(args) or 0)
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        logging.error("%s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

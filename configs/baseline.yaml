@@ -1,0 +1,64 @@
+# Configuração baseline do piloto AVCi (TC sem contraste).
+# Tudo que afeta o resultado do modelo fica aqui e é gravado DENTRO do checkpoint,
+# para que a inferência use exatamente o mesmo pré-processamento do treino.
+
+seed: 42
+
+data:
+  # Valores do rótulo considerados "lesão". No AISD a máscara pode ter mais de um valor
+  # (tipos de infarto). Confirme com:  avci inspect-labels --datalist data/datalist.json
+  foreground_labels: [1]
+
+preprocessing:
+  # Espaçamento alvo (mm) na orientação RAS: [x, y, z]. AISD tem cortes de 5 mm.
+  target_spacing: [1.0, 1.0, 5.0]
+  # Janela de intensidade (HU) usada para normalizar para [0, 1].
+  hu_min: 0.0
+  hu_max: 80.0
+
+model:
+  name: unet            # unet | segresnet
+  in_channels: 1
+  out_channels: 2       # fundo + lesão
+  unet:
+    channels: [16, 32, 64, 128, 256]
+    strides: [2, 2, 2, 2]
+    num_res_units: 2
+    dropout: 0.1
+  segresnet:
+    init_filters: 16
+    blocks_down: [1, 2, 2, 4]
+    blocks_up: [1, 1, 1]
+    dropout_prob: 0.1
+
+train:
+  roi_size: [160, 160, 32]
+  batch_size: 2
+  num_samples_per_volume: 4
+  pos_neg_ratio: [2, 1]     # amostras com/sem lesão no recorte aleatório
+  max_epochs: 300
+  val_every: 5
+  learning_rate: 0.0003
+  weight_decay: 0.00001
+  early_stopping_patience: 15   # em avaliações (val_every épocas cada)
+  cache_rate: 1.0
+  num_workers: 4
+  amp: true
+
+inference:
+  roi_size: [160, 160, 32]
+  sw_batch_size: 4
+  overlap: 0.5
+  probability_threshold: 0.5
+  min_component_ml: 0.05     # remove componentes menores que isto (mL)
+  amp: true
+
+input_limits:
+  min_slices: 10
+  max_voxels: 300000000      # ~ 1024 x 1024 x 286
+  min_spacing_mm: 0.1
+  max_spacing_mm: 10.0
+  max_upload_mb: 1024
+  max_zip_members: 5000
+  # Política deste piloto: somente dados anonimizados. DICOM com identificadores aparentes é recusado.
+  reject_identifiable_dicom: true

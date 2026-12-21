@@ -1,0 +1,11 @@
+.git
+data
+runs
+logs
+dist
+tests
+notebooks
+**/__pycache__
+*.nii
+*.nii.gz
+*.zip
