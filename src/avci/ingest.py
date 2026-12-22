@@ -175,7 +175,7 @@ def read_dicom_series(root: Path, limits: InputLimitsConfig) -> tuple[sitk.Image
     warnings: list[str] = []
     series = _discover_series(root)
     if not series:
-        raise InputError("Nenhuma série DICOM encontrada no .zip.")
+        raise InputError("Nenhuma série DICOM encontrada (pasta vazia ou sem arquivos DICOM legíveis).")
     uid, files = max(series.items(), key=lambda kv: len(kv[1]))
     if len(series) > 1:
         warnings.append(
