@@ -109,7 +109,8 @@ def cmd_train(a) -> int:
     from avci.config import Config
     from avci.train import train
 
-    best = train(Config.load(a.config), a.datalist, a.output, resume=a.resume, device=a.device)
+    best = train(Config.load(a.config), a.datalist, a.output, resume=a.resume, device=a.device,
+                 overwrite=a.overwrite)
     logging.info("Melhor checkpoint: %s", best)
     return 0
 
@@ -196,6 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--datalist", required=True)
     s.add_argument("--output", required=True)
     s.add_argument("--resume", help="caminho para last.pt para retomar")
+    s.add_argument("--overwrite", action="store_true", help="recomeça do zero numa pasta que já tem treino")
     s.add_argument("--device")
     s.set_defaults(func=cmd_train)
 
@@ -226,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(args.verbose)
     try:
         return int(args.func(args) or 0)
-    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+    except (ValueError, FileNotFoundError, FileExistsError, RuntimeError) as exc:
         logging.error("%s", exc)
         return 1
 

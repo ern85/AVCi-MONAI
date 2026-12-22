@@ -66,6 +66,12 @@ def test_full_pipeline(tmp_path, dataset, tiny_cfg):
     assert (run / "best.pt").exists() and (run / "last.pt").exists()
     assert (run / "metricas.csv").read_text(encoding="utf-8").count("\n") >= 3
 
+    # proteção: rodar de novo sem --resume na mesma pasta é recusado (não sobrescreve o treino)
+    best_before = (run / "best.pt").read_bytes()
+    assert main(["train", "--config", str(cfg_path), "--datalist", str(dl), "--output", str(run),
+                 "--device", "cpu"]) == 1
+    assert (run / "best.pt").read_bytes() == best_before
+
     # retomada: estende o treino em 1 época a partir de last.pt
     tiny_cfg.train.max_epochs = 3
     tiny_cfg.save(cfg_path)

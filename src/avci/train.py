@@ -61,8 +61,15 @@ def validate(network, loader, inferer, device, amp: bool, class_names: list[str]
 
 
 def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume: str | Path | None = None,
-          device: str | None = None) -> Path:
+          device: str | None = None, overwrite: bool = False) -> Path:
     output_dir = Path(output_dir)
+    existing = [p.name for p in (output_dir / "last.pt", output_dir / "best.pt") if p.exists()]
+    if existing and not resume and not overwrite:
+        raise FileExistsError(
+            f"{output_dir} já contém um treino ({', '.join(existing)}). Para continuar, use "
+            f"--resume {output_dir / 'last.pt'}. Para recomeçar do zero e sobrescrever, use --overwrite "
+            "(ou escolha outra pasta em --output)."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     ck = None
     if resume:
