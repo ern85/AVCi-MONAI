@@ -186,7 +186,7 @@ class InputLimitsConfig:
     min_slices: int = 10
     max_voxels: int = 300_000_000
     min_spacing_mm: float = 0.1
-    max_spacing_mm: float = 10.0
+    max_spacing_mm: float = 12.0  # cortes de 10-11 mm são comuns em protocolos clínicos (e no AISD)
     max_upload_mb: int = 1024
     max_zip_members: int = 5000
     reject_identifiable_dicom: bool = True   # recusa DICOM com identificadores de pessoas

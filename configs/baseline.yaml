@@ -70,7 +70,7 @@ input_limits:
   min_slices: 10
   max_voxels: 300000000      # ~ 1024 x 1024 x 286
   min_spacing_mm: 0.1
-  max_spacing_mm: 10.0
+  max_spacing_mm: 12.0   # cortes de 10-11 mm são comuns em TC de crânio (32 casos do AISD)
   max_upload_mb: 1024
   max_zip_members: 5000
   # Política deste piloto: somente dados anonimizados. DICOM com identificadores aparentes é recusado.
