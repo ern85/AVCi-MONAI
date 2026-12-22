@@ -78,6 +78,33 @@ def cmd_convert_dicom(a) -> int:
     return 0 if ok == len(case_dirs) else 1
 
 
+def cmd_convert_aisd(a) -> int:
+    from collections import Counter
+
+    from avci.aisd import convert_aisd
+
+    reports = convert_aisd(a.aisd_root, a.output, limit=a.limit)
+    ok = [r for r in reports if r.status == "ok"]
+    bad = [r for r in reports if r.status != "ok"]
+    legend = {1: "remoto (antigo)", 2: "agudo nítido", 3: "agudo borrado", 4: "agudo invisível", 5: "infarto"}
+    cases_with = Counter(v for r in ok for v in r.voxels_por_valor)
+    voxels = Counter()
+    for r in ok:
+        voxels.update(r.voxels_por_valor)
+    spacing_z = Counter(r.espacamento_mm.split("×")[2][:4] for r in ok if r.espacamento_mm)
+    print(f"\nConvertidos: {len(ok)} de {len(reports)} casos -> {a.output}")
+    print("Casos (e voxels) com cada valor de máscara:")
+    for v in sorted(legend):
+        print(f"  {v} = {legend[v]:<17} {cases_with.get(v, 0):>4} casos  {voxels.get(v, 0):>10} voxels")
+    print("Espessura de corte (mm) nos casos convertidos:", dict(sorted(spacing_z.items())))
+    if bad:
+        print(f"\nRecusados ({len(bad)}):")
+        for r in bad:
+            print(f"  {r.id}: {r.motivo}")
+    print(f"\nRelatório por caso: {Path(a.output) / 'relatorio_conversao.csv'}")
+    return 0
+
+
 def cmd_train(a) -> int:
     from avci.config import Config
     from avci.train import train
@@ -157,6 +184,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--output", required=True)
     s.add_argument("--config")
     s.set_defaults(func=cmd_convert_dicom)
+
+    s = sub.add_parser("convert-aisd", help="converte o AISD (DICOM + máscaras PNG) em NIfTI, conferindo o alinhamento")
+    s.add_argument("--aisd-root", required=True, help="pasta com image/, mask/ e dicom/")
+    s.add_argument("--output", required=True, help="pasta de saída (cria images/ e masks/)")
+    s.add_argument("--limit", type=int, help="converte só os N primeiros casos (teste rápido)")
+    s.set_defaults(func=cmd_convert_aisd)
 
     s = sub.add_parser("train", help="treina o modelo")
     s.add_argument("--config", default="configs/baseline.yaml")

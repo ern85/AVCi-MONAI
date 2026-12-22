@@ -22,6 +22,7 @@ src/avci/
   inference.py          Inferência por janela deslizante + reversão para a geometria original
   postprocess.py        Remoção de componentes pequenos, volume (mL), Dice
   data.py               Pareamento imagem/máscara, checagem de geometria, divisão por paciente
+  aisd.py               Conversão do AISD (DICOM + máscaras PNG) com verificação de alinhamento
   train.py              Treino reprodutível, com retomada e parada antecipada
   evaluate.py           Avaliação com o MESMO caminho de inferência do app (Dice, IC95%, volume, detecção)
   service.py            Camada de serviço do app + relatório de processamento + auditoria (sem dados pessoais)
@@ -75,15 +76,16 @@ avci info --checkpoint runs/exp01/best.pt
 **Com GPU gratuita (Kaggle):** abra `notebooks/treino_kaggle.ipynb`, ative GPU e Internet, e siga as células. Resumo:
 
 ```bash
-avci prepare --images-dir aisd/image --labels-dir aisd/mask --out data/datalist.json
+avci convert-aisd --aisd-root data/aisd --output data/aisd_nifti      # DICOM + máscaras PNG -> NIfTI
+avci prepare --images-dir data/aisd_nifti/images --labels-dir data/aisd_nifti/masks --dataset-name AISD --out data/datalist.json
 avci inspect-labels --datalist data/datalist.json          # quais valores são agudo / antigo?
 avci train --config configs/kaggle.yaml --datalist data/datalist.json --output runs/exp01
 avci evaluate --checkpoint runs/exp01/best.pt --datalist data/datalist.json --output runs/exp01/avaliacao
 ```
 
 - Se a sessão cair: `avci train ... --resume runs/exp01/last.pt`.
-- A estrutura interna dos zips do AISD precisa ser conferida no primeiro uso (o notebook lista as pastas). Ajuste `--image-pattern`, `--label-pattern` e `--id-mode`.
-- AISD tem cortes de 5 mm; por isso o espaçamento alvo é `[1, 1, 5]` mm.
+- O AISD distribui as imagens em PNG (janela de −10 a 90 HU, sem HU nem tamanho de voxel) e a TC original em DICOM. `avci convert-aisd` usa o DICOM e confere, corte a corte, o alinhamento das máscaras com os PNGs, recusando casos que não batem.
+- A espessura de corte varia entre os casos (o README do AISD fala em 5 mm, mas há casos com 9 mm); o espaçamento alvo é `[1, 1, 5]` mm.
 
 ## 5. Publicar online (opcional, quando precisar)
 
