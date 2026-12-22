@@ -57,3 +57,20 @@ def test_all_voxels_ignored_is_finite():
     assert torch.isfinite(loss)
     loss.backward()
     assert np.isfinite(x.grad.numpy()).all()
+
+
+def test_validation_reports_dice_only_on_cases_with_class():
+    from avci.train import validate
+
+    # caso 1: tem agudo (classe 1), predição perfeita; caso 2: só fundo, predição só fundo
+    g1 = torch.zeros(1, 1, 4, 4, 2, dtype=torch.uint8)
+    g1[..., :2, :2, :] = 1
+    g2 = torch.zeros(1, 1, 4, 4, 2, dtype=torch.uint8)
+    batches = [{"image": torch.zeros(1, 1, 4, 4, 2), "label": g} for g in (g1, g2)]
+    logits = iter([torch.nn.functional.one_hot(g[:, 0].long(), 3).movedim(-1, 1).float() * 10 for g in (g1, g2)])
+    out = validate(None, batches, lambda img, net: next(logits), torch.device("cpu"), False, ["agudo", "antigo"])
+    assert out["dice_agudo"] == pytest.approx(1.0) and out["dice_agudo_presente"] == pytest.approx(1.0)
+    assert out["n_agudo_presente"] == 1
+    # antigo não existe em nenhum caso: conta 1.0 na métrica de seleção, mas não há valor "presente"
+    assert out["dice_antigo"] == pytest.approx(1.0)
+    assert np.isnan(out["dice_antigo_presente"]) and out["n_antigo_presente"] == 0

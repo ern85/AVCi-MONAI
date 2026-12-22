@@ -38,13 +38,19 @@ def _fmt(v: float | None) -> str:
 
 @torch.inference_mode()
 def validate(network, loader, inferer, device, amp: bool, class_names: list[str]) -> dict[str, float]:
-    """Dice por classe (média sobre casos) e a média entre classes, usada para escolher o melhor modelo.
+    """Métricas de validação por classe.
 
-    Caso sem a classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0.
-    Assim a seleção do modelo também penaliza falsos positivos (ex.: marcar "agudo" onde só há antigo).
+    * `dice_<classe>` (usada para escolher o melhor modelo): média sobre TODOS os casos. Caso sem a
+      classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0. Penaliza
+      falsos positivos, mas fica inflada quando a classe falta em muitos casos.
+    * `dice_<classe>_presente`: média só nos casos em que a classe existe na referência. É a métrica
+      comparável à literatura e à de `avci evaluate`.
+    * `n_<classe>_presente`: em quantos casos de validação a classe existe.
     """
-    network.eval()
-    per_class: dict[str, list[float]] = {n: [] for n in class_names}
+    if network is not None:
+        network.eval()
+    all_cases: dict[str, list[float]] = {n: [] for n in class_names}
+    present: dict[str, list[float]] = {n: [] for n in class_names}
     for batch in loader:
         image = batch["image"].to(device)
         with torch.autocast(device_type=device.type, enabled=amp and device.type == "cuda"):
@@ -54,9 +60,17 @@ def validate(network, loader, inferer, device, amp: bool, class_names: list[str]
         for p, g in zip(pred, gt, strict=True):
             valid = g != IGNORE_INDEX  # regiões ignoradas não contam na métrica
             for i, name in enumerate(class_names, start=1):
-                per_class[name].append(dice((p == i) & valid, g == i))
-    out = {f"dice_{n}": float(np.mean(v)) if v else float("nan") for n, v in per_class.items()}
-    out["val_dice"] = float(np.nanmean(list(out.values()))) if out else float("nan")
+                d = dice((p == i) & valid, g == i)
+                all_cases[name].append(d)
+                if (g == i).any():
+                    present[name].append(d)
+    out: dict[str, float] = {}
+    for n in class_names:
+        out[f"dice_{n}"] = float(np.mean(all_cases[n])) if all_cases[n] else float("nan")
+    for n in class_names:
+        out[f"dice_{n}_presente"] = float(np.mean(present[n])) if present[n] else float("nan")
+        out[f"n_{n}_presente"] = float(len(present[n]))
+    out["val_dice"] = float(np.nanmean([out[f"dice_{n}"] for n in class_names]))
     return out
 
 
@@ -145,7 +159,8 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     new_file = not metrics_path.exists() or not resume
     with metrics_path.open("w" if new_file else "a", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        class_cols = [f"dice_{n}" for n in cfg.data.class_names]
+        class_cols = [f"dice_{n}" for n in cfg.data.class_names] + \
+            [f"dice_{n}_presente" for n in cfg.data.class_names]
         if new_file:
             writer.writerow(["epoch", "train_loss", "val_dice", *class_cols, "lr", "seconds"])
 
@@ -175,7 +190,8 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
                     best, best_epoch, bad_evals = val_dice, epoch, 0
                     save_checkpoint(output_dir / "best.pt", network, cfg, train_info={
                         "epoch": epoch, "best_val_dice": best, "best_epoch": epoch, "split_hash": split_id,
-                        "val_dice_por_classe": {k[5:]: v for k, v in val.items() if k.startswith("dice_")},
+                        "val_dice_por_classe": {n: val[f"dice_{n}"] for n in cfg.data.class_names},
+                        "val_dice_casos_com_a_classe": {n: val[f"dice_{n}_presente"] for n in cfg.data.class_names},
                         "n_train": len(train_items), "n_val": len(val_items), "procedencia": provenance})
                 else:
                     bad_evals += 1
@@ -184,7 +200,10 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
             writer.writerow([epoch, f"{train_loss:.5f}", _fmt(val_dice), *[_fmt(val.get(c)) for c in class_cols],
                              f"{scheduler.get_last_lr()[0]:.3e}", f"{secs:.1f}"])
             fh.flush()
-            detail = " ".join(f"{c[5:]}={val[c]:.3f}" for c in class_cols if c in val)
+            detail = " ".join(
+                f"{n}={val[f'dice_{n}']:.3f} [só casos com {n}: {val[f'dice_{n}_presente']:.3f}, "
+                f"n={int(val[f'n_{n}_presente'])}]"
+                for n in cfg.data.class_names if f"dice_{n}" in val)
             log.info("época %d | perda %.4f | Dice val %s %s | melhor %.4f (ép. %d) | %.0fs", epoch, train_loss,
                      "-" if math.isnan(val_dice) else f"{val_dice:.4f}", f"({detail})" if detail else "",
                      best, best_epoch, secs)

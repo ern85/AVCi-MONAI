@@ -65,6 +65,9 @@ def model_md(report: dict, pretty: Callable[[str], str] = str) -> str:
     else:
         lines.append(f"- **Validação:** Dice médio {tr['best_val_dice']:.3f} na época {tr.get('best_epoch')}"
                      + "".join(f" · {pretty(k)} {v:.3f}" for k, v in (tr.get("val_dice_por_classe") or {}).items()))
+        if tr.get("val_dice_casos_com_a_classe"):
+            lines.append("  - Só nos casos em que a classe existe (comparável à literatura): "
+                         + " · ".join(f"{pretty(k)} {v:.3f}" for k, v in tr["val_dice_casos_com_a_classe"].items()))
         prov = tr.get("procedencia")
         if prov:
             lines += [

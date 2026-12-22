@@ -94,6 +94,7 @@ def test_full_pipeline(tmp_path, dataset, tiny_cfg):
     assert "voxels_ignorados" in per_case.splitlines()[0]
     header = (run / "metricas.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "dice_agudo" in header and "dice_antigo" in header
+    assert "dice_agudo_presente" in header and "dice_antigo_presente" in header
 
     out = tmp_path / "pred"
     case = read_datalist(dl)["test"][0]["image"]
