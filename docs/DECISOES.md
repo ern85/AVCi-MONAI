@@ -39,5 +39,11 @@ Situações: **vigente**, **provisória** (aguarda revisão), **substituída**.
 - **Data:** 2026-12-21 · **Situação:** vigente
 - **Justificativa:** o campo não identifica o paciente (não consta entre os identificadores da HIPAA Safe Harbor), no AISD contém um código anonimizado, e o app não armazena metadados DICOM. Identificadores de pessoas continuam recusados. Reversível por `input_limits.reject_institution_name: true`.
 
+## D-007 · Melhor modelo escolhido pelo Dice só nos casos em que a classe existe
+- **Data:** 2026-12-22 · **Situação:** vigente
+- **Contexto:** no treino `aisd01` (split `c9e2d49caeea6d7b`), a seleção usava o Dice médio sobre todos os casos de validação, contando 1,0 quando a classe não existia e nada era marcado. O infarto antigo falta em ~metade dos casos. Na época 15, o Dice do antigo foi exatamente 0,5000: o modelo não marcava antigo em nenhum caso e foi eleito o melhor. Quando passou a aprender o antigo (e a cometer falsos positivos), a métrica caiu para 0,03–0,13 e a parada antecipada encerrou o treino na época 55, com a perda ainda caindo (0,97 → 0,89) e o Dice do agudo subindo (0,19 → 0,22).
+- **Decisão:** `train.selection_metric: dice_presente` — média entre as classes do Dice calculado só nos casos em que a classe existe (comparável à literatura). O Dice sobre todos os casos continua registrado como indicador de falsos positivos.
+- **Consequência:** o checkpoint `aisd01/best.pt` não deve ser usado como modelo de referência; o treino será refeito (`aisd02`).
+
 ## Limitação registrada · AISD não contém exames sem lesão
 - Todos os 365 casos convertidos têm alguma região rotulada. O modelo não verá cérebros normais no treino e a especificidade por caso não pode ser medida nesta base. Mitigação futura: incluir exames normais de outra base (ex.: CQ500 sem achados).

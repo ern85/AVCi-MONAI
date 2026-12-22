@@ -53,6 +53,8 @@ train:
   learning_rate: 0.0003
   weight_decay: 0.00001
   early_stopping_patience: 15   # em avaliações (val_every épocas cada)
+  # Escolha do melhor modelo: Dice só nos casos em que a classe existe (ver docs/DECISOES.md, D-007)
+  selection_metric: dice_presente
   cache_rate: 1.0
   num_workers: 4
   amp: true

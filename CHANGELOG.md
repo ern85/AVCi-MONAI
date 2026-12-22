@@ -18,6 +18,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - Procedência do treino gravada no checkpoint; `avci prepare --dataset-name`.
 
 ### Corrigido
+- Seleção do melhor modelo e parada antecipada passam a usar o Dice só nos casos em que a classe existe (`train.selection_metric: dice_presente`). O critério anterior premiava um modelo que nunca marcava a classe menos frequente (infarto antigo) e encerrou o treino `aisd01` precocemente (docs/DECISOES.md, D-007).
 - Valores de máscara das classes alinhados à legenda oficial do AISD: agudo = {2, 3} (nítido, borrado), antigo = {1} (remoto). Os valores provisórios da v0.2.0 (agudo = 1, antigo = 2) invertiam o infarto antigo; nenhum modelo havia sido treinado com eles.
 
 ### Alterado

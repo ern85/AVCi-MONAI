@@ -158,6 +158,11 @@ class TrainConfig:
     learning_rate: float = 3e-4
     weight_decay: float = 1e-5
     early_stopping_patience: int = 15
+    # Métrica para escolher o melhor modelo e para a parada antecipada:
+    #   "dice_presente": média, entre as classes, do Dice só nos casos em que a classe existe (padrão).
+    #   "dice_todos": inclui casos sem a classe (conta 1.0 se nada for marcado). NÃO recomendado:
+    #     premia um modelo que nunca marca uma classe rara (ver docs/DECISOES.md, D-007).
+    selection_metric: str = "dice_presente"
     cache_rate: float = 1.0
     num_workers: int = 4
     amp: bool = True
@@ -168,6 +173,8 @@ class TrainConfig:
             raise ConfigError("train.batch_size, max_epochs e val_every devem ser >= 1")
         if not 0.0 <= self.cache_rate <= 1.0:
             raise ConfigError("train.cache_rate deve estar entre 0 e 1")
+        if self.selection_metric not in {"dice_presente", "dice_todos"}:
+            raise ConfigError("train.selection_metric deve ser 'dice_presente' ou 'dice_todos'")
         if self.crop_class_ratios is not None:
             self.crop_class_ratios = [float(v) for v in self.crop_class_ratios]
             if min(self.crop_class_ratios) < 0 or sum(self.crop_class_ratios) <= 0:

@@ -37,15 +37,17 @@ def _fmt(v: float | None) -> str:
 
 
 @torch.inference_mode()
-def validate(network, loader, inferer, device, amp: bool, class_names: list[str]) -> dict[str, float]:
+def validate(network, loader, inferer, device, amp: bool, class_names: list[str],
+             selection_metric: str = "dice_presente") -> dict[str, float]:
     """Métricas de validação por classe.
 
-    * `dice_<classe>` (usada para escolher o melhor modelo): média sobre TODOS os casos. Caso sem a
+    * `dice_<classe>`: média sobre TODOS os casos. Caso sem a
       classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0. Penaliza
       falsos positivos, mas fica inflada quando a classe falta em muitos casos.
     * `dice_<classe>_presente`: média só nos casos em que a classe existe na referência. É a métrica
       comparável à literatura e à de `avci evaluate`.
     * `n_<classe>_presente`: em quantos casos de validação a classe existe.
+    * `val_dice`: métrica de seleção, conforme `selection_metric` (padrão: média de dice_<classe>_presente).
     """
     if network is not None:
         network.eval()
@@ -70,7 +72,9 @@ def validate(network, loader, inferer, device, amp: bool, class_names: list[str]
     for n in class_names:
         out[f"dice_{n}_presente"] = float(np.mean(present[n])) if present[n] else float("nan")
         out[f"n_{n}_presente"] = float(len(present[n]))
-    out["val_dice"] = float(np.nanmean([out[f"dice_{n}"] for n in class_names]))
+    key = "dice_{}_presente" if selection_metric == "dice_presente" else "dice_{}"
+    vals = [out[key.format(n)] for n in class_names if not np.isnan(out[key.format(n)])]
+    out["val_dice"] = float(np.mean(vals)) if vals else float("nan")
     return out
 
 
@@ -119,7 +123,10 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
         "recorte_treino": {"tamanho": tr.roi_size, "por_volume": tr.num_samples_per_volume,
                            "proporcao_classes": tr.crop_class_ratios},
         "aumentos_de_dados": "espelhamento E-D, rotação axial ±15°, escala ±10%, intensidade, ruído gaussiano",
-        "selecao_do_modelo": "maior Dice médio de validação entre as classes",
+        "selecao_do_modelo": (
+            "maior média entre as classes do Dice de validação só nos casos com a classe"
+            if tr.selection_metric == "dice_presente" else
+            "maior média entre as classes do Dice de validação em todos os casos"),
         "semente": cfg.seed,
     }
     cfg.save(output_dir / "config_usada.yaml")
@@ -184,7 +191,7 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
             val_dice, val = float("nan"), {}
 
             if epoch % tr.val_every == 0 or epoch == tr.max_epochs:
-                val = validate(network, val_loader, inferer, dev, tr.amp, cfg.data.class_names)
+                val = validate(network, val_loader, inferer, dev, tr.amp, cfg.data.class_names, tr.selection_metric)
                 val_dice = val["val_dice"]
                 if val_dice > best:
                     best, best_epoch, bad_evals = val_dice, epoch, 0

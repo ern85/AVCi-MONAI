@@ -74,3 +74,37 @@ def test_validation_reports_dice_only_on_cases_with_class():
     # antigo não existe em nenhum caso: conta 1.0 na métrica de seleção, mas não há valor "presente"
     assert out["dice_antigo"] == pytest.approx(1.0)
     assert np.isnan(out["dice_antigo_presente"]) and out["n_antigo_presente"] == 0
+
+
+def test_selection_does_not_reward_model_that_never_predicts_a_class():
+    """Reproduz o treino aisd01: com dice_todos, um modelo que nunca marca 'antigo' vencia."""
+    from avci.train import validate
+
+    def case(agudo: bool, antigo: bool):
+        g = torch.zeros(1, 1, 8, 8, 2, dtype=torch.uint8)
+        if agudo:
+            g[..., :3, :3, :] = 1
+        if antigo:
+            g[..., 5:, 5:, :] = 2
+        return g
+
+    gts = [case(True, True), case(True, False), case(True, True), case(True, False)]
+
+    def onehot(lbl):
+        return torch.nn.functional.one_hot(lbl[:, 0].long(), 3).movedim(-1, 1).float() * 10
+
+    def run(preds, metric):
+        it = iter([onehot(p) for p in preds])
+        batches = [{"image": torch.zeros(1, 1, 8, 8, 2), "label": g} for g in gts]
+        return validate(None, batches, lambda i, n: next(it), torch.device("cpu"), False,
+                        ["agudo", "antigo"], metric)["val_dice"]
+
+    def parcial():  # agudo perfeito; antigo marcado parcialmente (Dice 0,8) em TODOS os casos
+        g = case(True, False)
+        g[..., 5:7, 5:, :] = 2
+        return g
+
+    nunca_antigo = [case(True, False)] * 4   # agudo perfeito, nunca marca antigo
+    detecta_com_fp = [parcial()] * 4         # detecta antigo (Dice 0,8) + falsos positivos nos 2 casos sem antigo
+    assert run(nunca_antigo, "dice_todos") > run(detecta_com_fp, "dice_todos")        # o problema
+    assert run(detecta_com_fp, "dice_presente") > run(nunca_antigo, "dice_presente")  # a correção
