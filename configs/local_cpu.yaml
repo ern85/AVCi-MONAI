@@ -5,12 +5,16 @@
 seed: 42
 
 data:
-  # Valores provisórios: confirme com `avci inspect-labels` e com a equipe clínica.
   classes:
     - name: agudo
-      label_values: [1]
+      label_values: [2, 3]   # AISD: 2 = agudo nítido, 3 = agudo borrado
     - name: antigo
-      label_values: [2]
+      label_values: [1]      # AISD: 1 = infarto remoto (antigo)
+  # Legenda oficial do AISD (github.com/GriffinLiang/AISD):
+  #   1 = remoto (antigo) | 2 = agudo nítido | 3 = agudo borrado | 4 = agudo invisível | 5 = infarto (genérico)
+  # Valores fora das classes viram fundo. PROVISÓRIO até decisão da equipe clínica:
+  #   4 (agudo invisível na TC) fica fora: não há sinal na imagem para o modelo aprender;
+  #   5 (infarto sem fase definida) fica fora por ora; avaliar com `avci inspect-labels` quão frequente é.
 
 preprocessing:
   target_spacing: [1.0, 1.0, 5.0]

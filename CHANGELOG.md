@@ -14,6 +14,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - `inference.flip_tta` na configuração (ativado em `baseline.yaml` e `local_cpu.yaml`).
 - Procedência do treino gravada no checkpoint; `avci prepare --dataset-name`.
 
+### Corrigido
+- Valores de máscara das classes alinhados à legenda oficial do AISD: agudo = {2, 3} (nítido, borrado), antigo = {1} (remoto). Os valores provisórios da v0.2.0 (agudo = 1, antigo = 2) invertiam o infarto antigo; nenhum modelo havia sido treinado com eles.
+
 ### Alterado
 - DICOM com `InstitutionName` preenchido passa a gerar aviso em vez de recusa (configurável por `input_limits.reject_institution_name`); identificadores de pessoas continuam recusados.
 - Com `flip_tta` ativado, o resultado final é a média da predição normal com a espelhada; o tempo de inferência dobra.

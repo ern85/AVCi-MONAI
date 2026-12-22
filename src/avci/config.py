@@ -41,8 +41,8 @@ class DataConfig:
 
     classes: list[dict[str, Any]] = field(
         default_factory=lambda: [
-            {"name": "agudo", "label_values": [1]},
-            {"name": "antigo", "label_values": [2]},
+            {"name": "agudo", "label_values": [2, 3]},  # AISD: agudo nítido, agudo borrado
+            {"name": "antigo", "label_values": [1]},    # AISD: remoto
         ]
     )
     foreground_labels: list[int] | None = None  # legado v0.1
