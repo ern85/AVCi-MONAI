@@ -1,0 +1,43 @@
+# Registro de decisões do projeto
+
+Decisões que afetam dados, treino ou resultados. Cada uma tem identificador, data, situação e
+justificativa, para rastreabilidade e para a seção de métodos de publicações.
+
+Situações: **vigente**, **provisória** (aguarda revisão), **substituída**.
+
+---
+
+## D-001 · Valor 5 do AISD ("infarto", sem fase definida) é ignorado no treino e nas métricas
+- **Data:** 2026-12-21 · **Situação:** provisória, aguarda revisão da equipe clínica
+- **Contexto:** o valor 5 aparece em 138 dos 365 casos convertidos (809 mil voxels). Os autores do AISD o contam como lesão, mas não indicam a fase.
+- **Alternativas:** (a) agrupar com agudo; (b) agrupar com antigo; (c) tratar como fundo; (d) ignorar.
+- **Decisão:** (d), via `data.ignore_label_values: [5]`. As regiões não entram na perda (gradiente zero) nem em Dice, volumes de referência ou matriz de confusão.
+- **Justificativa:** (c) ensinaria o modelo a tratar infarto real como tecido normal; (a) e (b) atribuiriam uma fase sem base clínica. (d) não introduz informação falsa.
+- **Consequência:** o modelo pode marcar essas regiões como agudo, antigo ou fundo sem penalidade; o desempenho nelas não é medido.
+
+## D-002 · Valor 4 do AISD ("agudo invisível") é tratado como fundo
+- **Data:** 2026-12-21 · **Situação:** provisória, aguarda revisão da equipe clínica
+- **Contexto:** 105 casos (1,36 milhão de voxels). Infarto agudo não visível na TC, delineado com base na ressonância.
+- **Decisão:** fundo, como recomendam os autores do AISD (lesão = valores 1, 2, 3 e 5).
+- **Justificativa:** sem sinal na imagem, o modelo não tem como aprender a região; exigir isso induziria predições sem base visual.
+- **Alternativa a considerar:** ignorar (como D-001), caso a equipe prefira não penalizar o modelo nessas regiões.
+
+## D-003 · Classes: agudo = valores 2 e 3; antigo = valor 1
+- **Data:** 2026-12-21 · **Situação:** vigente
+- **Base:** legenda oficial do AISD — 1 remoto, 2 agudo nítido, 3 agudo borrado, 4 agudo invisível, 5 infarto.
+- **Histórico:** os valores provisórios da v0.2.0 (agudo = 1, antigo = 2) estavam invertidos; foram corrigidos antes de qualquer treino.
+
+## D-004 · Imagens do AISD vêm do DICOM, não dos PNGs
+- **Data:** 2026-12-21 · **Situação:** vigente
+- **Justificativa:** os PNGs são uma janela de −10 a 90 HU em 8 bits, sem HU nem tamanho de voxel. O DICOM fornece HU e geometria reais, iguais aos exames enviados ao app. Os PNGs são usados só para verificar o alinhamento das máscaras (correlação mínima observada: 0,9979 nos 365 casos).
+
+## D-005 · Espessura máxima de corte aceita: 12 mm
+- **Data:** 2026-12-21 · **Situação:** vigente
+- **Contexto:** 32 casos do AISD têm cortes de 10 a 11 mm, espessura comum em protocolos clínicos. O limite anterior (10 mm) os excluía.
+
+## D-006 · Nome da instituição no DICOM gera aviso, não recusa
+- **Data:** 2026-12-21 · **Situação:** vigente
+- **Justificativa:** o campo não identifica o paciente (não consta entre os identificadores da HIPAA Safe Harbor), no AISD contém um código anonimizado, e o app não armazena metadados DICOM. Identificadores de pessoas continuam recusados. Reversível por `input_limits.reject_institution_name: true`.
+
+## Limitação registrada · AISD não contém exames sem lesão
+- Todos os 365 casos convertidos têm alguma região rotulada. O modelo não verá cérebros normais no treino e a especificidade por caso não pode ser medida nesta base. Mitigação futura: incluir exames normais de outra base (ex.: CQ500 sem achados).

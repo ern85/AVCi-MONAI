@@ -12,9 +12,10 @@ data:
       label_values: [1]      # AISD: 1 = infarto remoto (antigo)
   # Legenda oficial do AISD (github.com/GriffinLiang/AISD):
   #   1 = remoto (antigo) | 2 = agudo nítido | 3 = agudo borrado | 4 = agudo invisível | 5 = infarto (genérico)
-  # Valores fora das classes viram fundo. PROVISÓRIO até decisão da equipe clínica:
-  #   4 (agudo invisível na TC) fica fora: não há sinal na imagem para o modelo aprender;
-  #   5 (infarto sem fase definida) fica fora por ora; avaliar com `avci inspect-labels` quão frequente é.
+  # Valores fora das classes e de ignore_label_values viram fundo.
+  #   4 (agudo invisível na TC) = fundo, como recomendam os autores do AISD: não há sinal na TC.
+  # Decisão provisória registrada em docs/DECISOES.md (D-001), pendente de revisão clínica.
+  ignore_label_values: [5]   # 5 = infarto sem fase definida: ignorado no treino e nas métricas
 
 preprocessing:
   target_spacing: [1.0, 1.0, 5.0]

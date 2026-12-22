@@ -32,6 +32,7 @@ src/avci/
   cli.py                Comando `avci` (prepare, inspect-labels, convert-dicom, train, evaluate, predict, info)
 configs/baseline.yaml   Configuração completa (para GPU)
 configs/local_cpu.yaml  Variante leve para treinar sem GPU
+docs/DECISOES.md        Registro de decisões sobre dados e treino (rastreabilidade)
 notebooks/treino_kaggle.ipynb  Treino em GPU gratuita
 scripts/                Montagem do Space e publicação do modelo
 tests/                  testes automatizados (dados sintéticos)

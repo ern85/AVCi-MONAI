@@ -99,6 +99,7 @@ class Predictor:
             "canais_saida": cfg.model.out_channels,
             "classes": ["fundo", *cfg.data.class_names],
             "valores_de_mascara_por_classe": {c["name"]: c["label_values"] for c in cfg.data.classes},
+            "valores_de_mascara_ignorados_no_treino": cfg.data.ignore_label_values,
             "parametros_treinaveis": count_parameters(self.network),
             "checkpoint_sha256": m.sha256,
             "checkpoint_criado_utc": m.created_utc,

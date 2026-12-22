@@ -28,6 +28,8 @@ def _check_triplet(name: str, value: list[float], positive: bool = True) -> list
 
 
 _NAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+# Índice reservado no rótulo para regiões ignoradas: não contam na perda nem nas métricas.
+IGNORE_INDEX = 255
 
 
 @dataclass
@@ -45,6 +47,10 @@ class DataConfig:
             {"name": "antigo", "label_values": [1]},    # AISD: remoto
         ]
     )
+    # Valores da máscara IGNORADOS no treino e nas métricas (nem lesão, nem fundo).
+    # Use quando a categoria é incerta: marcá-la como fundo ensinaria o modelo a ignorar lesões reais.
+    # Padrão neutro; as configurações do AISD declaram [5] (infarto sem fase definida).
+    ignore_label_values: list[int] = field(default_factory=list)
     foreground_labels: list[int] | None = None  # legado v0.1
 
     def validate(self) -> None:
@@ -74,6 +80,12 @@ class DataConfig:
             names.add(name)
             clean.append({"name": name, "label_values": values})
         self.classes = clean
+        self.ignore_label_values = sorted({int(v) for v in self.ignore_label_values})
+        if any(v <= 0 for v in self.ignore_label_values):
+            raise ConfigError("data.ignore_label_values deve conter inteiros > 0")
+        both = set(self.ignore_label_values) & set(seen_values)
+        if both:
+            raise ConfigError(f"Valores {sorted(both)} estão ao mesmo tempo em uma classe e em ignore_label_values")
 
     @property
     def class_names(self) -> list[str]:
@@ -84,7 +96,10 @@ class DataConfig:
         return len(self.classes)
 
     def value_to_index(self) -> dict[int, int]:
-        return {v: i + 1 for i, c in enumerate(self.classes) for v in c["label_values"]}
+        """Valor da máscara original -> índice no rótulo (1..K classes, IGNORE_INDEX ignorado)."""
+        mapping = {v: i + 1 for i, c in enumerate(self.classes) for v in c["label_values"]}
+        mapping.update({v: IGNORE_INDEX for v in self.ignore_label_values})
+        return mapping
 
 
 @dataclass

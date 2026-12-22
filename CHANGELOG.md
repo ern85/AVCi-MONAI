@@ -4,6 +4,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [0.3.0] - 2026-12-21
 ### Adicionado
+- `data.ignore_label_values`: valores de máscara ignorados no treino (gradiente zero) e nas métricas, com perda `MaskedDiceCELoss` (idêntica ao DiceCELoss do MONAI quando nada é ignorado). Configurações do AISD ignoram o valor 5.
+- `docs/DECISOES.md`: registro das decisões sobre dados e treino.
 - `avci convert-aisd`: converte o AISD em NIfTI usando a TC em DICOM (HU e geometria reais) e as máscaras PNG, conferindo o alinhamento corte a corte com os PNGs de imagem (janela medida: −10 a 90 HU); casos que não batem são recusados com motivo em `relatorio_conversao.csv`.
 - Relatório de processamento e explicabilidade (XAI) em cada análise, exibido abaixo do visualizador e salvo em `relatorio_processamento.json`:
   - registro de cada etapa (leitura, pré-processamento, inferência, TTA, reversão geométrica, pós-processamento, gravação, comparação hemisférica) com descrição, parâmetros e tempo;

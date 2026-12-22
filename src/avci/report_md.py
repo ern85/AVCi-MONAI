@@ -55,7 +55,9 @@ def model_md(report: dict, pretty: Callable[[str], str] = str) -> str:
         "parâmetros treináveis",
         f"- **Hiperparâmetros da rede:** {_fmt_value(m['hiperparametros_arquitetura'])}",
         f"- **Saídas:** {m['canais_saida']} canais ({', '.join(pretty(c) if c != 'fundo' else 'fundo' for c in m['classes'])})",
-        f"- **Valores de máscara usados no treino:** {_fmt_value(m['valores_de_mascara_por_classe'])}",
+        f"- **Valores de máscara usados no treino:** {_fmt_value(m['valores_de_mascara_por_classe'])}"
+        + (f" · ignorados: {_fmt_value(m['valores_de_mascara_ignorados_no_treino'])}"
+           if m.get("valores_de_mascara_ignorados_no_treino") else ""),
         f"- **Pesos (checkpoint):** SHA-256 `{m['checkpoint_sha256']}` · criado em {m['checkpoint_criado_utc']}",
     ]
     if not tr or "best_val_dice" not in tr:

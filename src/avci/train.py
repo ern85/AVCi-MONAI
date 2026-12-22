@@ -13,12 +13,12 @@ import numpy as np
 import torch
 from monai.data import CacheDataset, DataLoader, Dataset, list_data_collate
 from monai.inferers import SlidingWindowInferer
-from monai.losses import DiceCELoss
 from monai.utils import set_determinism
 
-from avci.config import Config
+from avci.config import IGNORE_INDEX, Config
 from avci.data import read_datalist
 from avci.inference import select_device
+from avci.losses import MaskedDiceCELoss
 from avci.model import build_network, environment_info, load_checkpoint, save_checkpoint
 from avci.postprocess import dice
 from avci.transforms import eval_transforms, train_transforms
@@ -52,8 +52,9 @@ def validate(network, loader, inferer, device, amp: bool, class_names: list[str]
         pred = logits.argmax(dim=1).cpu().numpy()
         gt = batch["label"][:, 0].cpu().numpy()
         for p, g in zip(pred, gt, strict=True):
+            valid = g != IGNORE_INDEX  # regiões ignoradas não contam na métrica
             for i, name in enumerate(class_names, start=1):
-                per_class[name].append(dice(p == i, g == i))
+                per_class[name].append(dice((p == i) & valid, g == i))
     out = {f"dice_{n}": float(np.mean(v)) if v else float("nan") for n, v in per_class.items()}
     out["val_dice"] = float(np.nanmean(list(out.values()))) if out else float("nan")
     return out
@@ -90,7 +91,8 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
         "dataset": meta.get("dataset_name", "não informado"),
         "divisao": {k: meta.get(k) for k in ("seed", "val_frac", "test_frac")},
         "n_casos": {"treino": len(train_items), "validacao": len(val_items), "teste": len(datalist.get("test", []))},
-        "perda": "DiceCELoss (Dice + entropia cruzada, softmax, sem o fundo no Dice)",
+        "perda": "Dice + entropia cruzada (softmax, sem o fundo no Dice), ignorando voxels com valores ignorados",
+        "valores_ignorados": cfg.data.ignore_label_values,
         "otimizador": f"AdamW (lr={tr.learning_rate}, weight_decay={tr.weight_decay})",
         "agendador_lr": f"CosineAnnealingLR (T_max={tr.max_epochs})",
         "recorte_treino": {"tamanho": tr.roi_size, "por_volume": tr.num_samples_per_volume,
@@ -110,7 +112,7 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     val_loader = DataLoader(val_ds, batch_size=1, num_workers=tr.num_workers)
 
     network = build_network(cfg).to(dev)
-    loss_fn = DiceCELoss(to_onehot_y=True, softmax=True, include_background=False)
+    loss_fn = MaskedDiceCELoss(include_background=False)
     optimizer = torch.optim.AdamW(network.parameters(), lr=tr.learning_rate, weight_decay=tr.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=tr.max_epochs)
     use_amp = tr.amp and dev.type == "cuda"
