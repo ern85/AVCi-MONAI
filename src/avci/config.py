@@ -189,7 +189,8 @@ class InputLimitsConfig:
     max_spacing_mm: float = 10.0
     max_upload_mb: int = 1024
     max_zip_members: int = 5000
-    reject_identifiable_dicom: bool = True
+    reject_identifiable_dicom: bool = True   # recusa DICOM com identificadores de pessoas
+    reject_institution_name: bool = False    # True => também recusa DICOM com InstitutionName preenchido
 
     def validate(self) -> None:
         if self.min_slices < 1 or self.max_voxels < 1:

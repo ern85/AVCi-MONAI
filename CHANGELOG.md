@@ -15,6 +15,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - Procedência do treino gravada no checkpoint; `avci prepare --dataset-name`.
 
 ### Alterado
+- DICOM com `InstitutionName` preenchido passa a gerar aviso em vez de recusa (configurável por `input_limits.reject_institution_name`); identificadores de pessoas continuam recusados.
 - Com `flip_tta` ativado, o resultado final é a média da predição normal com a espelhada; o tempo de inferência dobra.
 
 ## [0.2.0] - 2026-12-20

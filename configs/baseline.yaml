@@ -73,3 +73,5 @@ input_limits:
   max_zip_members: 5000
   # Política deste piloto: somente dados anonimizados. DICOM com identificadores aparentes é recusado.
   reject_identifiable_dicom: true
+  # Nome da instituição: só aviso por padrão (não identifica o paciente). true = recusar também.
+  reject_institution_name: false

@@ -37,7 +37,8 @@ A incerteza indica *estabilidade*, não a chance de o resultado estar certo: um 
 
 - Arquivos que não sejam NIfTI ou zip de DICOM.
 - Séries DICOM de outra modalidade (RM, RX…).
-- DICOM com identificadores aparentes (nome de paciente, data de nascimento, instituição…). **Anonimize antes.**
+- DICOM com identificadores aparentes de pessoas (nome do paciente, data de nascimento, endereço, telefone, médico solicitante). **Anonimize antes.**
+  O nome da instituição de origem gera apenas um aviso, porque não identifica o paciente e nenhum metadado DICOM é armazenado; a configuração `input_limits.reject_institution_name: true` passa a recusá-lo.
 - Volumes com poucos cortes, espaçamento absurdo ou tamanho excessivo.
 - Zips com caminhos perigosos ou taxa de compressão anômala.
 

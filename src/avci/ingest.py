@@ -34,6 +34,11 @@ NIFTI_SUFFIXES = (".nii", ".nii.gz")
 MAX_COMPRESSION_RATIO = 200  # razão descompactado/compactado acima disto = suspeita de zip-bomb
 
 # Tags DICOM que, se preenchidas, indicam dado possivelmente identificável.
+# Identificadores de pessoas (paciente e médico) => recusa (input_limits.reject_identifiable_dicom).
+# Nome da instituição => apenas aviso por padrão: não identifica o paciente (não está entre os
+# identificadores da HIPAA Safe Harbor) e é comum em bases públicas; o app não armazena metadados DICOM.
+# Para recusar também a instituição: input_limits.reject_institution_name = true.
+_INSTITUTIONAL_TAGS = {"InstitutionName"}
 _IDENTIFYING_TAGS = {
     "0010|0010": "PatientName",
     "0010|0030": "PatientBirthDate",
@@ -186,14 +191,26 @@ def read_dicom_series(root: Path, limits: InputLimitsConfig) -> tuple[sitk.Image
         warnings.append("Tag Modality ausente; assumindo TC.")
 
     ids = find_identifiers(tags)
-    if ids:
+    personal = [i for i in ids if i not in _INSTITUTIONAL_TAGS]
+    institutional = [i for i in ids if i in _INSTITUTIONAL_TAGS]
+    if personal:
         msg = (
-            "O DICOM parece conter dados identificáveis (" + ", ".join(ids) + "). "
+            "O DICOM parece conter dados identificáveis de pessoas (" + ", ".join(personal) + "). "
             "Este ambiente aceita apenas exames anonimizados."
         )
         if limits.reject_identifiable_dicom:
             raise InputError(msg)
         warnings.append(msg)
+    if institutional:
+        if limits.reject_institution_name:
+            raise InputError(
+                "O DICOM contém o nome da instituição de origem (InstitutionName), e esta configuração "
+                "exige que ele seja removido. Anonimize o exame ou ajuste input_limits.reject_institution_name."
+            )
+        warnings.append(
+            "O DICOM contém o nome da instituição de origem (InstitutionName). O exame foi aceito porque esse "
+            "campo não identifica o paciente; nenhum metadado DICOM é armazenado pelo app."
+        )
 
     reader = sitk.ImageSeriesReader()
     reader.SetFileNames(files)

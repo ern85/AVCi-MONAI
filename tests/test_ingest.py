@@ -116,3 +116,32 @@ def test_warns_when_not_hounsfield(tmp_path):
     sitk.WriteImage(array_to_image(norm.astype(np.float32)), str(p))
     vol = load_ct(p, tmp_path / "job", LIMITS)
     assert any("Hounsfield" in w for w in vol.warnings)
+
+
+def test_institution_name_only_warns_by_default(tmp_path):
+    arr, _ = make_head_array()
+    write_dicom_series(arr, tmp_path / "estudo" / "s", extra_tags={"0008|0080": "Hospital Publico X"})
+    z = zip_dir(tmp_path / "estudo", tmp_path / "exame.zip")
+    vol = load_ct(z, tmp_path / "job", LIMITS)
+    assert any("InstitutionName" in w for w in vol.warnings)
+    # nenhum metadado DICOM sobrevive no NIfTI gerado
+    img = sitk.ReadImage(str(vol.nifti_path))
+    assert "0008|0080" not in img.GetMetaDataKeys()
+
+
+def test_institution_name_rejected_when_configured(tmp_path):
+    arr, _ = make_head_array()
+    write_dicom_series(arr, tmp_path / "estudo" / "s", extra_tags={"0008|0080": "Hospital Publico X"})
+    z = zip_dir(tmp_path / "estudo", tmp_path / "exame.zip")
+    strict = InputLimitsConfig(min_slices=8, reject_institution_name=True)
+    with pytest.raises(InputError, match="InstitutionName"):
+        load_ct(z, tmp_path / "job", strict)
+
+
+def test_patient_identifiers_still_rejected_with_institution(tmp_path):
+    arr, _ = make_head_array()
+    write_dicom_series(arr, tmp_path / "estudo" / "s",
+                       extra_tags={"0008|0080": "Hospital Publico X", "0010|0030": "19600101"})
+    z = zip_dir(tmp_path / "estudo", tmp_path / "exame.zip")
+    with pytest.raises(InputError, match="PatientBirthDate"):
+        load_ct(z, tmp_path / "job", LIMITS)
