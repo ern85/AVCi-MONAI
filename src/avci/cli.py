@@ -32,7 +32,8 @@ def cmd_prepare(a) -> int:
             logging.error("Corrija as inconsistências (ou use --skip-geometry-check por sua conta e risco).")
             return 2
     split = split_cases(cases, a.val, a.test, a.seed)
-    write_datalist(split, Path(a.out), meta={"seed": a.seed, "val_frac": a.val, "test_frac": a.test,
+    write_datalist(split, Path(a.out), meta={"dataset_name": a.dataset_name, "seed": a.seed,
+                                              "val_frac": a.val, "test_frac": a.test,
                                               "images_dir": str(a.images_dir), "labels_dir": str(a.labels_dir)})
     logging.info("Datalist gravado em %s: treino=%d validação=%d teste=%d", a.out,
                  len(split["training"]), len(split["validation"]), len(split["test"]))
@@ -77,11 +78,39 @@ def cmd_convert_dicom(a) -> int:
     return 0 if ok == len(case_dirs) else 1
 
 
+def cmd_convert_aisd(a) -> int:
+    from collections import Counter
+
+    from avci.aisd import convert_aisd
+
+    reports = convert_aisd(a.aisd_root, a.output, limit=a.limit)
+    ok = [r for r in reports if r.status == "ok"]
+    bad = [r for r in reports if r.status != "ok"]
+    legend = {1: "remoto (antigo)", 2: "agudo nítido", 3: "agudo borrado", 4: "agudo invisível", 5: "infarto"}
+    cases_with = Counter(v for r in ok for v in r.voxels_por_valor)
+    voxels = Counter()
+    for r in ok:
+        voxels.update(r.voxels_por_valor)
+    spacing_z = Counter(r.espacamento_mm.split("×")[2][:4] for r in ok if r.espacamento_mm)
+    print(f"\nConvertidos: {len(ok)} de {len(reports)} casos -> {a.output}")
+    print("Casos (e voxels) com cada valor de máscara:")
+    for v in sorted(legend):
+        print(f"  {v} = {legend[v]:<17} {cases_with.get(v, 0):>4} casos  {voxels.get(v, 0):>10} voxels")
+    print("Espessura de corte (mm) nos casos convertidos:", dict(sorted(spacing_z.items())))
+    if bad:
+        print(f"\nRecusados ({len(bad)}):")
+        for r in bad:
+            print(f"  {r.id}: {r.motivo}")
+    print(f"\nRelatório por caso: {Path(a.output) / 'relatorio_conversao.csv'}")
+    return 0
+
+
 def cmd_train(a) -> int:
     from avci.config import Config
     from avci.train import train
 
-    best = train(Config.load(a.config), a.datalist, a.output, resume=a.resume, device=a.device)
+    best = train(Config.load(a.config), a.datalist, a.output, resume=a.resume, device=a.device,
+                 overwrite=a.overwrite)
     logging.info("Melhor checkpoint: %s", best)
     return 0
 
@@ -142,6 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--test", type=float, default=0.15)
     s.add_argument("--seed", type=int, default=42)
     s.add_argument("--out", default="data/datalist.json")
+    s.add_argument("--dataset-name", default="não informado", help="ex.: AISD (gravado no checkpoint)")
     s.add_argument("--skip-geometry-check", action="store_true")
     s.set_defaults(func=cmd_prepare)
 
@@ -156,11 +186,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config")
     s.set_defaults(func=cmd_convert_dicom)
 
+    s = sub.add_parser("convert-aisd", help="converte o AISD (DICOM + máscaras PNG) em NIfTI, conferindo o alinhamento")
+    s.add_argument("--aisd-root", required=True, help="pasta com image/, mask/ e dicom/")
+    s.add_argument("--output", required=True, help="pasta de saída (cria images/ e masks/)")
+    s.add_argument("--limit", type=int, help="converte só os N primeiros casos (teste rápido)")
+    s.set_defaults(func=cmd_convert_aisd)
+
     s = sub.add_parser("train", help="treina o modelo")
     s.add_argument("--config", default="configs/baseline.yaml")
     s.add_argument("--datalist", required=True)
     s.add_argument("--output", required=True)
     s.add_argument("--resume", help="caminho para last.pt para retomar")
+    s.add_argument("--overwrite", action="store_true", help="recomeça do zero numa pasta que já tem treino")
     s.add_argument("--device")
     s.set_defaults(func=cmd_train)
 
@@ -191,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(args.verbose)
     try:
         return int(args.func(args) or 0)
-    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+    except (ValueError, FileNotFoundError, FileExistsError, RuntimeError) as exc:
         logging.error("%s", exc)
         return 1
 

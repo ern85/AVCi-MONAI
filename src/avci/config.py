@@ -28,6 +28,8 @@ def _check_triplet(name: str, value: list[float], positive: bool = True) -> list
 
 
 _NAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+# Índice reservado no rótulo para regiões ignoradas: não contam na perda nem nas métricas.
+IGNORE_INDEX = 255
 
 
 @dataclass
@@ -41,10 +43,14 @@ class DataConfig:
 
     classes: list[dict[str, Any]] = field(
         default_factory=lambda: [
-            {"name": "agudo", "label_values": [1]},
-            {"name": "antigo", "label_values": [2]},
+            {"name": "agudo", "label_values": [2, 3]},  # AISD: agudo nítido, agudo borrado
+            {"name": "antigo", "label_values": [1]},    # AISD: remoto
         ]
     )
+    # Valores da máscara IGNORADOS no treino e nas métricas (nem lesão, nem fundo).
+    # Use quando a categoria é incerta: marcá-la como fundo ensinaria o modelo a ignorar lesões reais.
+    # Padrão neutro; as configurações do AISD declaram [5] (infarto sem fase definida).
+    ignore_label_values: list[int] = field(default_factory=list)
     foreground_labels: list[int] | None = None  # legado v0.1
 
     def validate(self) -> None:
@@ -74,6 +80,12 @@ class DataConfig:
             names.add(name)
             clean.append({"name": name, "label_values": values})
         self.classes = clean
+        self.ignore_label_values = sorted({int(v) for v in self.ignore_label_values})
+        if any(v <= 0 for v in self.ignore_label_values):
+            raise ConfigError("data.ignore_label_values deve conter inteiros > 0")
+        both = set(self.ignore_label_values) & set(seen_values)
+        if both:
+            raise ConfigError(f"Valores {sorted(both)} estão ao mesmo tempo em uma classe e em ignore_label_values")
 
     @property
     def class_names(self) -> list[str]:
@@ -84,7 +96,10 @@ class DataConfig:
         return len(self.classes)
 
     def value_to_index(self) -> dict[int, int]:
-        return {v: i + 1 for i, c in enumerate(self.classes) for v in c["label_values"]}
+        """Valor da máscara original -> índice no rótulo (1..K classes, IGNORE_INDEX ignorado)."""
+        mapping = {v: i + 1 for i, c in enumerate(self.classes) for v in c["label_values"]}
+        mapping.update({v: IGNORE_INDEX for v in self.ignore_label_values})
+        return mapping
 
 
 @dataclass
@@ -143,6 +158,11 @@ class TrainConfig:
     learning_rate: float = 3e-4
     weight_decay: float = 1e-5
     early_stopping_patience: int = 15
+    # Métrica para escolher o melhor modelo e para a parada antecipada:
+    #   "dice_presente": média, entre as classes, do Dice só nos casos em que a classe existe (padrão).
+    #   "dice_todos": inclui casos sem a classe (conta 1.0 se nada for marcado). NÃO recomendado:
+    #     premia um modelo que nunca marca uma classe rara (ver docs/DECISOES.md, D-007).
+    selection_metric: str = "dice_presente"
     cache_rate: float = 1.0
     num_workers: int = 4
     amp: bool = True
@@ -153,6 +173,8 @@ class TrainConfig:
             raise ConfigError("train.batch_size, max_epochs e val_every devem ser >= 1")
         if not 0.0 <= self.cache_rate <= 1.0:
             raise ConfigError("train.cache_rate deve estar entre 0 e 1")
+        if self.selection_metric not in {"dice_presente", "dice_todos"}:
+            raise ConfigError("train.selection_metric deve ser 'dice_presente' ou 'dice_todos'")
         if self.crop_class_ratios is not None:
             self.crop_class_ratios = [float(v) for v in self.crop_class_ratios]
             if min(self.crop_class_ratios) < 0 or sum(self.crop_class_ratios) <= 0:
@@ -167,6 +189,9 @@ class InferenceConfig:
     probability_threshold: float = 0.5
     min_component_ml: float = 0.05
     amp: bool = True
+    # Inferência extra com a imagem espelhada (esquerda-direita). A média das duas é o resultado
+    # e a discordância entre elas é o mapa de incerteza. Dobra o tempo de inferência.
+    flip_tta: bool = False
 
     def validate(self) -> None:
         self.roi_size = [int(v) for v in _check_triplet("inference.roi_size", self.roi_size)]
@@ -183,10 +208,11 @@ class InputLimitsConfig:
     min_slices: int = 10
     max_voxels: int = 300_000_000
     min_spacing_mm: float = 0.1
-    max_spacing_mm: float = 10.0
+    max_spacing_mm: float = 12.0  # cortes de 10-11 mm são comuns em protocolos clínicos (e no AISD)
     max_upload_mb: int = 1024
     max_zip_members: int = 5000
-    reject_identifiable_dicom: bool = True
+    reject_identifiable_dicom: bool = True   # recusa DICOM com identificadores de pessoas
+    reject_institution_name: bool = False    # True => também recusa DICOM com InstitutionName preenchido
 
     def validate(self) -> None:
         if self.min_slices < 1 or self.max_voxels < 1:

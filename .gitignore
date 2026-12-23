@@ -12,3 +12,7 @@ models/*.pt
 *.nii.gz
 *.dcm
 *.zip
+
+# ambientes virtuais locais
+.venv/
+venv/

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "avci-monai-pilot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Piloto de pesquisa: segmentação de AVC isquêmico (AVCi) em TC sem contraste com MONAI. NÃO é dispositivo médico."
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
@@ -41,5 +41,8 @@ target-version = "py310"
 extend-exclude = ["notebooks", "dist"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+# PLW1514: leitura/gravação de arquivo sem encoding explícito (quebra em terminais não-UTF-8, ex.: macOS)
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PLW1514"]
+preview = true
+explicit-preview-rules = true  # só as regras em preview listadas acima
 ignore = ["E501"]

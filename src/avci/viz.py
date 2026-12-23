@@ -32,6 +32,28 @@ CLASS_COLORS: dict[int, tuple[int, int, int]] = {
 }
 
 
+# Modos de sobreposição
+OVERLAY_SEGMENTATION = "Segmentação"
+OVERLAY_PROBABILITY = "Probabilidade de infarto"
+OVERLAY_UNCERTAINTY = "Incerteza (TTA)"
+OVERLAY_MODES = [OVERLAY_SEGMENTATION, OVERLAY_PROBABILITY, OVERLAY_UNCERTAINTY]
+
+# Mapa de cores sequencial (roxo-magenta-laranja-amarelo). Começa em roxo, e não em preto,
+# para valores baixos não parecerem 'buracos' escuros na imagem.
+HEAT_STOPS = np.array([[90, 30, 160], [190, 45, 120], [245, 120, 30], [252, 255, 164]], dtype=np.float32)
+
+
+def heat_lut() -> np.ndarray:
+    """Tabela 256x3 interpolando os pontos de HEAT_STOPS."""
+    x = np.linspace(0, 1, 256)
+    xp = np.linspace(0, 1, len(HEAT_STOPS))
+    return np.stack([np.interp(x, xp, HEAT_STOPS[:, c]) for c in range(3)], axis=1).astype(np.float32)
+
+
+_LUT = heat_lut()
+HEAT_MIN_SHOWN = 0.1  # abaixo disto (na escala exibida) o mapa fica transparente
+
+
 def class_color(index: int) -> tuple[int, int, int]:
     return CLASS_COLORS.get(index, (255, 255, 255))
 
@@ -48,6 +70,8 @@ class DisplayVolume:
     image: np.ndarray            # int16, HU, eixos (x, y, z)
     mask: np.ndarray | None      # uint8, rótulos 0..K, mesmos eixos
     spacing: tuple[float, float, float]
+    lesion_prob: np.ndarray | None = None   # float16, P(infarto)
+    uncertainty: np.ndarray | None = None   # float16, discordância TTA
 
     @property
     def n_slices(self) -> int:
@@ -70,7 +94,12 @@ class DisplayVolume:
         return None if class_index is not None else self.n_slices // 2
 
 
-def load_display_volume(ct_path: str | Path, mask_path: str | Path | None = None) -> DisplayVolume:
+def load_display_volume(
+    ct_path: str | Path,
+    mask_path: str | Path | None = None,
+    lesion_prob_path: str | Path | None = None,
+    uncertainty_path: str | Path | None = None,
+) -> DisplayVolume:
     ct = nib.as_closest_canonical(nib.load(str(ct_path)))
     img = np.asarray(ct.dataobj, dtype=np.float32)
     img = np.clip(np.rint(img), -1024, 3071).astype(np.int16)
@@ -84,7 +113,13 @@ def load_display_volume(ct_path: str | Path, mask_path: str | Path | None = None
             raise ValueError(f"Geometria de {Path(path).name} não coincide com a TC.")
         return np.asarray(other.dataobj).astype(dtype)
 
-    return DisplayVolume(image=img, mask=_aligned(mask_path, np.uint8), spacing=spacing)
+    return DisplayVolume(
+        image=img,
+        mask=_aligned(mask_path, np.uint8),
+        spacing=spacing,
+        lesion_prob=_aligned(lesion_prob_path, np.float16),
+        uncertainty=_aligned(uncertainty_path, np.float16),
+    )
 
 
 def apply_window(hu: np.ndarray, level: float, width: float) -> np.ndarray:
@@ -104,6 +139,7 @@ def render_axial(
     window: str = DEFAULT_WINDOW,
     show_overlay: bool = True,
     visible_classes: set[int] | None = None,
+    mode: str = OVERLAY_SEGMENTATION,
     alpha: float = 0.40,
     target_width: int = 512,
 ) -> np.ndarray:
@@ -112,7 +148,29 @@ def render_axial(
     gray = _to_screen(apply_window(vol.image[:, :, k], level, width))
     rgb = np.repeat(gray[..., None], 3, axis=2).astype(np.float32)
 
-    if show_overlay and vol.mask is not None:
+    heat = None
+    if show_overlay and mode == OVERLAY_PROBABILITY:
+        heat = vol.lesion_prob
+    elif show_overlay and mode == OVERLAY_UNCERTAINTY:
+        heat = vol.uncertainty
+    if heat is not None:
+        v = np.clip(_to_screen(heat[:, :, k].astype(np.float32)), 0.0, 1.0)
+        # Incerteza costuma ser pequena: amplia a escala para 0–0,5 para ficar visível.
+        scale = 0.5 if mode == OVERLAY_UNCERTAINTY else 1.0
+        v = np.clip(v / scale, 0.0, 1.0)
+        a = np.where(v > HEAT_MIN_SHOWN, 0.30 + 0.50 * v, 0.0)[..., None]
+        color = _LUT[(v * 255).astype(np.uint8)]
+        rgb = (1 - a) * rgb + a * color
+        # contorno da segmentação por cima, para referência
+        if vol.mask is not None:
+            lab = _to_screen(vol.mask[:, :, k])
+            for c in np.unique(lab):
+                c = int(c)
+                if c == 0 or (visible_classes is not None and c not in visible_classes):
+                    continue
+                m = lab == c
+                rgb[m & ~ndimage.binary_erosion(m)] = np.array(class_color(c), dtype=np.float32)
+    elif show_overlay and vol.mask is not None:
         lab = _to_screen(vol.mask[:, :, k])
         for c in np.unique(lab):
             c = int(c)

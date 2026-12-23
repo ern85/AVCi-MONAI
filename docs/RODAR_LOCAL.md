@@ -67,10 +67,15 @@ AVCI_MODEL_PATH=runs/exp01/best.pt python app.py
 ## Treinar localmente
 
 ```bash
-# 1. Dados: baixe image.zip e mask.zip do AISD (github.com/GriffinLiang/AISD) e descompacte em data/aisd/
-# 2. Parear e dividir (ajuste os padrões conforme a estrutura das pastas)
-avci prepare --images-dir data/aisd/image --labels-dir data/aisd/mask --out data/datalist.json
-# 3. Conferir os valores das máscaras e ajustar data.classes em configs/local_cpu.yaml
+# 1. Dados: baixe do github.com/GriffinLiang/AISD os arquivos image.zip, mask.zip e
+#    dicom-0/1/2/3.tar.gz. Descompacte em data/aisd/ para ficar assim:
+#      data/aisd/image/<id>/000.png ...   data/aisd/mask/<id>/000.png ...   data/aisd/dicom/<id>/CT/*.dcm
+# 2. Converter para NIfTI (HU e geometria do DICOM; máscaras PNG conferidas corte a corte)
+avci convert-aisd --aisd-root data/aisd --output data/aisd_nifti
+#    Leia o resumo: casos convertidos, recusados (com motivo) e quantos casos têm cada valor de máscara.
+# 3. Parear e dividir por paciente
+avci prepare --images-dir data/aisd_nifti/images --labels-dir data/aisd_nifti/masks \
+             --dataset-name AISD --out data/datalist.json
 avci inspect-labels --datalist data/datalist.json
 # 4. Treinar (pode interromper; para continuar, acrescente --resume runs/local01/last.pt)
 avci train --config configs/local_cpu.yaml --datalist data/datalist.json --output runs/local01

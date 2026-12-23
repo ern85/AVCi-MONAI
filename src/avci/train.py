@@ -13,12 +13,12 @@ import numpy as np
 import torch
 from monai.data import CacheDataset, DataLoader, Dataset, list_data_collate
 from monai.inferers import SlidingWindowInferer
-from monai.losses import DiceCELoss
 from monai.utils import set_determinism
 
-from avci.config import Config
+from avci.config import IGNORE_INDEX, Config
 from avci.data import read_datalist
 from avci.inference import select_device
+from avci.losses import MaskedDiceCELoss
 from avci.model import build_network, environment_info, load_checkpoint, save_checkpoint
 from avci.postprocess import dice
 from avci.transforms import eval_transforms, train_transforms
@@ -37,14 +37,22 @@ def _fmt(v: float | None) -> str:
 
 
 @torch.inference_mode()
-def validate(network, loader, inferer, device, amp: bool, class_names: list[str]) -> dict[str, float]:
-    """Dice por classe (média sobre casos) e a média entre classes, usada para escolher o melhor modelo.
+def validate(network, loader, inferer, device, amp: bool, class_names: list[str],
+             selection_metric: str = "dice_presente") -> dict[str, float]:
+    """Métricas de validação por classe.
 
-    Caso sem a classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0.
-    Assim a seleção do modelo também penaliza falsos positivos (ex.: marcar "agudo" onde só há antigo).
+    * `dice_<classe>`: média sobre TODOS os casos. Caso sem a
+      classe na referência e sem predição dela conta 1.0; com predição indevida conta 0.0. Penaliza
+      falsos positivos, mas fica inflada quando a classe falta em muitos casos.
+    * `dice_<classe>_presente`: média só nos casos em que a classe existe na referência. É a métrica
+      comparável à literatura e à de `avci evaluate`.
+    * `n_<classe>_presente`: em quantos casos de validação a classe existe.
+    * `val_dice`: métrica de seleção, conforme `selection_metric` (padrão: média de dice_<classe>_presente).
     """
-    network.eval()
-    per_class: dict[str, list[float]] = {n: [] for n in class_names}
+    if network is not None:
+        network.eval()
+    all_cases: dict[str, list[float]] = {n: [] for n in class_names}
+    present: dict[str, list[float]] = {n: [] for n in class_names}
     for batch in loader:
         image = batch["image"].to(device)
         with torch.autocast(device_type=device.type, enabled=amp and device.type == "cuda"):
@@ -52,16 +60,34 @@ def validate(network, loader, inferer, device, amp: bool, class_names: list[str]
         pred = logits.argmax(dim=1).cpu().numpy()
         gt = batch["label"][:, 0].cpu().numpy()
         for p, g in zip(pred, gt, strict=True):
+            valid = g != IGNORE_INDEX  # regiões ignoradas não contam na métrica
             for i, name in enumerate(class_names, start=1):
-                per_class[name].append(dice(p == i, g == i))
-    out = {f"dice_{n}": float(np.mean(v)) if v else float("nan") for n, v in per_class.items()}
-    out["val_dice"] = float(np.nanmean(list(out.values()))) if out else float("nan")
+                d = dice((p == i) & valid, g == i)
+                all_cases[name].append(d)
+                if (g == i).any():
+                    present[name].append(d)
+    out: dict[str, float] = {}
+    for n in class_names:
+        out[f"dice_{n}"] = float(np.mean(all_cases[n])) if all_cases[n] else float("nan")
+    for n in class_names:
+        out[f"dice_{n}_presente"] = float(np.mean(present[n])) if present[n] else float("nan")
+        out[f"n_{n}_presente"] = float(len(present[n]))
+    key = "dice_{}_presente" if selection_metric == "dice_presente" else "dice_{}"
+    vals = [out[key.format(n)] for n in class_names if not np.isnan(out[key.format(n)])]
+    out["val_dice"] = float(np.mean(vals)) if vals else float("nan")
     return out
 
 
 def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume: str | Path | None = None,
-          device: str | None = None) -> Path:
+          device: str | None = None, overwrite: bool = False) -> Path:
     output_dir = Path(output_dir)
+    existing = [p.name for p in (output_dir / "last.pt", output_dir / "best.pt") if p.exists()]
+    if existing and not resume and not overwrite:
+        raise FileExistsError(
+            f"{output_dir} já contém um treino ({', '.join(existing)}). Para continuar, use "
+            f"--resume {output_dir / 'last.pt'}. Para recomeçar do zero e sobrescrever, use --overwrite "
+            "(ou escolha outra pasta em --output)."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     ck = None
     if resume:
@@ -85,6 +111,24 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     split_id = datalist.get("meta", {}).get("split_hash", "desconhecido")
     log.info("Dispositivo: %s | treino: %d | validação: %d | split %s", dev, len(train_items), len(val_items), split_id)
 
+    meta = datalist.get("meta", {})
+    provenance = {
+        "dataset": meta.get("dataset_name", "não informado"),
+        "divisao": {k: meta.get(k) for k in ("seed", "val_frac", "test_frac")},
+        "n_casos": {"treino": len(train_items), "validacao": len(val_items), "teste": len(datalist.get("test", []))},
+        "perda": "Dice + entropia cruzada (softmax, sem o fundo no Dice), ignorando voxels com valores ignorados",
+        "valores_ignorados": cfg.data.ignore_label_values,
+        "otimizador": f"AdamW (lr={tr.learning_rate}, weight_decay={tr.weight_decay})",
+        "agendador_lr": f"CosineAnnealingLR (T_max={tr.max_epochs})",
+        "recorte_treino": {"tamanho": tr.roi_size, "por_volume": tr.num_samples_per_volume,
+                           "proporcao_classes": tr.crop_class_ratios},
+        "aumentos_de_dados": "espelhamento E-D, rotação axial ±15°, escala ±10%, intensidade, ruído gaussiano",
+        "selecao_do_modelo": (
+            "maior média entre as classes do Dice de validação só nos casos com a classe"
+            if tr.selection_metric == "dice_presente" else
+            "maior média entre as classes do Dice de validação em todos os casos"),
+        "semente": cfg.seed,
+    }
     cfg.save(output_dir / "config_usada.yaml")
     (output_dir / "ambiente.json").write_text(json.dumps(environment_info(), indent=2), encoding="utf-8")
 
@@ -96,7 +140,7 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     val_loader = DataLoader(val_ds, batch_size=1, num_workers=tr.num_workers)
 
     network = build_network(cfg).to(dev)
-    loss_fn = DiceCELoss(to_onehot_y=True, softmax=True, include_background=False)
+    loss_fn = MaskedDiceCELoss(include_background=False)
     optimizer = torch.optim.AdamW(network.parameters(), lr=tr.learning_rate, weight_decay=tr.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=tr.max_epochs)
     use_amp = tr.amp and dev.type == "cuda"
@@ -122,7 +166,8 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
     new_file = not metrics_path.exists() or not resume
     with metrics_path.open("w" if new_file else "a", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        class_cols = [f"dice_{n}" for n in cfg.data.class_names]
+        class_cols = [f"dice_{n}" for n in cfg.data.class_names] + \
+            [f"dice_{n}_presente" for n in cfg.data.class_names]
         if new_file:
             writer.writerow(["epoch", "train_loss", "val_dice", *class_cols, "lr", "seconds"])
 
@@ -146,14 +191,15 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
             val_dice, val = float("nan"), {}
 
             if epoch % tr.val_every == 0 or epoch == tr.max_epochs:
-                val = validate(network, val_loader, inferer, dev, tr.amp, cfg.data.class_names)
+                val = validate(network, val_loader, inferer, dev, tr.amp, cfg.data.class_names, tr.selection_metric)
                 val_dice = val["val_dice"]
                 if val_dice > best:
                     best, best_epoch, bad_evals = val_dice, epoch, 0
                     save_checkpoint(output_dir / "best.pt", network, cfg, train_info={
                         "epoch": epoch, "best_val_dice": best, "best_epoch": epoch, "split_hash": split_id,
-                        "val_dice_por_classe": {k[5:]: v for k, v in val.items() if k.startswith("dice_")},
-                        "n_train": len(train_items), "n_val": len(val_items)})
+                        "val_dice_por_classe": {n: val[f"dice_{n}"] for n in cfg.data.class_names},
+                        "val_dice_casos_com_a_classe": {n: val[f"dice_{n}_presente"] for n in cfg.data.class_names},
+                        "n_train": len(train_items), "n_val": len(val_items), "procedencia": provenance})
                 else:
                     bad_evals += 1
 
@@ -161,7 +207,10 @@ def train(cfg: Config, datalist_path: str | Path, output_dir: str | Path, resume
             writer.writerow([epoch, f"{train_loss:.5f}", _fmt(val_dice), *[_fmt(val.get(c)) for c in class_cols],
                              f"{scheduler.get_last_lr()[0]:.3e}", f"{secs:.1f}"])
             fh.flush()
-            detail = " ".join(f"{c[5:]}={val[c]:.3f}" for c in class_cols if c in val)
+            detail = " ".join(
+                f"{n}={val[f'dice_{n}']:.3f} [só casos com {n}: {val[f'dice_{n}_presente']:.3f}, "
+                f"n={int(val[f'n_{n}_presente'])}]"
+                for n in cfg.data.class_names if f"dice_{n}" in val)
             log.info("época %d | perda %.4f | Dice val %s %s | melhor %.4f (ép. %d) | %.0fs", epoch, train_loss,
                      "-" if math.isnan(val_dice) else f"{val_dice:.4f}", f"({detail})" if detail else "",
                      best, best_epoch, secs)

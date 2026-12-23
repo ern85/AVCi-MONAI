@@ -18,6 +18,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
+from avci.config import IGNORE_INDEX
 from avci.data import read_datalist
 from avci.inference import Predictor
 from avci.postprocess import dice
@@ -89,11 +90,13 @@ def evaluate(checkpoint: str | Path, datalist_path: str | Path, output_dir: str 
         gt = map_reference(np.asarray(lab.dataobj), v2i)
         if gt.shape != pm.shape:
             raise RuntimeError(f"{c['id']}: forma da máscara de referência difere da predição")
-        confusion += np.bincount((gt.astype(np.int64) * (k + 1) + pm).ravel(), minlength=(k + 1) ** 2).reshape(k + 1, k + 1)
+        valid = gt != IGNORE_INDEX  # regiões ignoradas (ex.: AISD 5) ficam fora das métricas
+        confusion += np.bincount((gt[valid].astype(np.int64) * (k + 1) + pm[valid]),
+                                 minlength=(k + 1) ** 2).reshape(k + 1, k + 1)
         voxel_ml = float(np.prod(lab.header.get_zooms()[:3])) / 1000.0
-        row: dict = {"id": c["id"]}
+        row: dict = {"id": c["id"], "voxels_ignorados": int((~valid).sum())}
         for i, name in enumerate(names, start=1):
-            g, p = gt == i, pm == i
+            g, p = gt == i, (pm == i) & valid
             row.update({
                 f"{name}_dice": round(dice(p, g), 4),
                 f"{name}_vol_ref_ml": round(float(g.sum()) * voxel_ml, 3),
@@ -122,6 +125,9 @@ def evaluate(checkpoint: str | Path, datalist_path: str | Path, output_dir: str 
             "linhas_referencia_colunas_predicao": labels,
             "matriz": confusion.tolist(),
         },
+        "valores_ignorados": predictor.cfg.data.ignore_label_values,
+        "nota_regioes_ignoradas": "Voxels com valores ignorados foram excluídos de Dice, volumes de "
+        "referência/predição usados nas métricas e matriz de confusão.",
         "aviso": "Métricas de pesquisa em dados públicos; não representam desempenho clínico.",
     }
     (output_dir / f"resumo_{split}.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")

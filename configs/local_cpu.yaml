@@ -5,12 +5,17 @@
 seed: 42
 
 data:
-  # Valores provisórios: confirme com `avci inspect-labels` e com a equipe clínica.
   classes:
     - name: agudo
-      label_values: [1]
+      label_values: [2, 3]   # AISD: 2 = agudo nítido, 3 = agudo borrado
     - name: antigo
-      label_values: [2]
+      label_values: [1]      # AISD: 1 = infarto remoto (antigo)
+  # Legenda oficial do AISD (github.com/GriffinLiang/AISD):
+  #   1 = remoto (antigo) | 2 = agudo nítido | 3 = agudo borrado | 4 = agudo invisível | 5 = infarto (genérico)
+  # Valores fora das classes e de ignore_label_values viram fundo.
+  #   4 (agudo invisível na TC) = fundo, como recomendam os autores do AISD: não há sinal na TC.
+  # Decisão provisória registrada em docs/DECISOES.md (D-001), pendente de revisão clínica.
+  ignore_label_values: [5]   # 5 = infarto sem fase definida: ignorado no treino e nas métricas
 
 preprocessing:
   target_spacing: [1.0, 1.0, 5.0]
@@ -35,6 +40,8 @@ train:
   learning_rate: 0.001
   weight_decay: 0.00001
   early_stopping_patience: 8
+  # Escolha do melhor modelo: Dice só nos casos em que a classe existe (ver docs/DECISOES.md, D-007)
+  selection_metric: dice_presente
   cache_rate: 1.0
   num_workers: 2
   amp: false
@@ -46,3 +53,5 @@ inference:
   probability_threshold: 0.5
   min_component_ml: 0.05
   amp: false
+  # Explicabilidade: segunda inferência com a imagem espelhada -> mapa de incerteza (dobra o tempo)
+  flip_tta: true

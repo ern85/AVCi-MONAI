@@ -33,7 +33,7 @@ def test_analysis_with_model_and_audit(env, ct_nifti, tiny_cfg):
     res = svc.analyze(ct_nifti)
     assert res.prediction is not None
     assert res.display.mask.shape == res.display.image.shape
-    rec = json.loads((env / "logs" / "auditoria.jsonl").read_text().splitlines()[-1])
+    rec = json.loads((env / "logs" / "auditoria.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["status"] == "ok" and rec["model_sha256"] == info.sha256
     assert set(rec["volumes_ml"]) == {"agudo", "antigo"} and rec["input_sha256"] == res.ct.input_sha256
 
@@ -49,9 +49,9 @@ def test_tampered_model_is_refused(env, tiny_cfg, monkeypatch):
 
 def test_rejected_input_is_audited(env, tmp_path):
     bad = tmp_path / "x.txt"
-    bad.write_text("oi")
+    bad.write_text("oi", encoding="utf-8")
     svc = AnalysisService()
     with pytest.raises(InputError):
         svc.analyze(bad)
-    rec = json.loads((env / "logs" / "auditoria.jsonl").read_text().splitlines()[-1])
+    rec = json.loads((env / "logs" / "auditoria.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert rec["status"] == "recusado"
