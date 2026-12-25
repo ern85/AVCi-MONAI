@@ -2,6 +2,11 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+### Adicionado
+- Volumetria intervalar (`avci.intervals`, experimental): volume de cada classe como intervalo [mínimo, máximo] sob perturbações de aquisição (espelhamento e ±δ HU), com aritmética intervalar no volume do voxel (docs/DECISOES.md, D-008).
+- `avci evaluate-intervals`: mede a cobertura (volume de referência dentro do intervalo), a largura, a correlação largura × erro e os resultados por espessura de corte; padrão na divisão de validação.
+
 ## [0.3.0] - 2026-12-21
 ### Adicionado
 - `data.ignore_label_values`: valores de máscara ignorados no treino (gradiente zero) e nas métricas, com perda `MaskedDiceCELoss` (idêntica ao DiceCELoss do MONAI quando nada é ignorado). Configurações do AISD ignoram o valor 5.

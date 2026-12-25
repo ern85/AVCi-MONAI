@@ -61,8 +61,12 @@ class MapLabelsd(MapTransform):
         return d
 
 
-def base_transforms(cfg: Config, with_label: bool) -> list:
-    """Carregamento + orientação + reamostragem + normalização. Determinístico e invertível."""
+def base_transforms(cfg: Config, with_label: bool, clip: bool = True) -> list:
+    """Carregamento + orientação + reamostragem + normalização. Determinístico e invertível.
+
+    `clip=False` só é usado pela análise de intervalos (avci.intervals), que desloca o HU antes de
+    recortar a janela; o recorte é então aplicado lá, com o mesmo resultado para deslocamento zero.
+    """
     keys = ["image", "label"] if with_label else ["image"]
     modes = ["bilinear", "nearest"] if with_label else ["bilinear"]
     p = cfg.preprocessing
@@ -71,7 +75,7 @@ def base_transforms(cfg: Config, with_label: bool) -> list:
         EnsureChannelFirstd(keys=keys),
         Orientationd(keys=keys, axcodes="RAS", labels=(("L", "R"), ("P", "A"), ("I", "S"))),
         Spacingd(keys=keys, pixdim=p.target_spacing, mode=modes),
-        ScaleIntensityRanged(keys=["image"], a_min=p.hu_min, a_max=p.hu_max, b_min=0.0, b_max=1.0, clip=True),
+        ScaleIntensityRanged(keys=["image"], a_min=p.hu_min, a_max=p.hu_max, b_min=0.0, b_max=1.0, clip=clip),
     ]
     if with_label:
         t.append(MapLabelsd(keys=["label"], mapping=cfg.data.value_to_index()))
@@ -79,8 +83,8 @@ def base_transforms(cfg: Config, with_label: bool) -> list:
     return t
 
 
-def inference_transforms(cfg: Config) -> Compose:
-    return Compose(base_transforms(cfg, with_label=False))
+def inference_transforms(cfg: Config, clip: bool = True) -> Compose:
+    return Compose(base_transforms(cfg, with_label=False, clip=clip))
 
 
 def eval_transforms(cfg: Config) -> Compose:

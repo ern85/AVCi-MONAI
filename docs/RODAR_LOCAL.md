@@ -88,3 +88,21 @@ Dicas:
 - Se faltar memória, reduza `train.cache_rate` (ex.: `0.3`) em `configs/local_cpu.yaml`.
 - No Windows, se o treino travar ao iniciar, use `num_workers: 0`.
 - Acompanhe `runs/local01/metricas.csv`: as colunas `dice_agudo` e `dice_antigo` devem subir ao longo das épocas.
+
+## Volumetria intervalar (experimental)
+
+Mede se o volume de referência cai dentro do intervalo de volume previsto pelo modelo. Roda na
+divisão de **validação** (o teste fica reservado para a avaliação final):
+
+```bash
+avci evaluate-intervals --checkpoint runs/aisd02/best.pt --datalist data/datalist.json \
+  --output runs/aisd02/intervalos --device mps
+```
+
+- `--hu-delta 5`: deslocamento de HU das perturbações (padrão 5). Repita com 3 e 10 para ver a sensibilidade.
+- `--spacing-tol 0.02`: tolerância de ±2% no tamanho do voxel (padrão 0).
+- Custo: 6 inferências por exame, cerca de 6 vezes o tempo do `avci evaluate`.
+
+Saídas em `--output`: `intervalos_validation.csv` (um caso por linha) e `resumo_intervalos_validation.json`
+(cobertura, largura, Spearman largura × erro, por classe e por espessura de corte). Método e limites em
+`docs/DECISOES.md`, D-008.

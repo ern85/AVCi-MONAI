@@ -45,5 +45,13 @@ Situações: **vigente**, **provisória** (aguarda revisão), **substituída**.
 - **Decisão:** `train.selection_metric: dice_presente` — média entre as classes do Dice calculado só nos casos em que a classe existe (comparável à literatura). O Dice sobre todos os casos continua registrado como indicador de falsos positivos.
 - **Consequência:** o checkpoint `aisd01/best.pt` não deve ser usado como modelo de referência; o treino será refeito (`aisd02`).
 
+## D-008 · Volume do infarto também como intervalo [mínimo, máximo]
+- **Data:** 2026-12-25 · **Situação:** experimental (linha de pesquisa em Aritmética Intervalar)
+- **Método:** a mesma rede e a mesma regra de decisão do app são aplicadas sob 6 perturbações (original e espelhada, cada uma com 0 e ±δ HU; padrão δ = 5 HU). Por classe, o mínimo conta os voxels marcados em todas as perturbações e o máximo, os marcados em pelo menos uma. A aritmética intervalar multiplica esse intervalo de contagem pelo intervalo do volume do voxel (tolerância opcional no espaçamento).
+- **Garantia e limite:** todo volume obtido por uma perturbação do conjunto está dentro do intervalo, e a estimativa pontual do app também. Isso NÃO garante conter o volume verdadeiro; a cobertura é medida empiricamente por `avci evaluate-intervals`.
+- **Escolha de δ:** 5 HU é uma suposição inicial para variação de calibração entre tomógrafos, a ser justificada pela literatura de controle de qualidade de TC ou calibrada na validação.
+- **Hipóteses a testar:** cobertura alta com largura pequena; largura correlacionada com o erro (Spearman > 0); intervalos mais largos em cortes acima de 5 mm.
+- **Não muda o MONAI:** é uma camada sobre o `Predictor`, sem alterar o framework nem o modelo treinado.
+
 ## Limitação registrada · AISD não contém exames sem lesão
 - Todos os 365 casos convertidos têm alguma região rotulada. O modelo não verá cérebros normais no treino e a especificidade por caso não pode ser medida nesta base. Mitigação futura: incluir exames normais de outra base (ex.: CQ500 sem achados).

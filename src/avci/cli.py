@@ -123,6 +123,15 @@ def cmd_evaluate(a) -> int:
     return 0
 
 
+def cmd_evaluate_intervals(a) -> int:
+    from avci.evaluate import evaluate_intervals
+
+    summary = evaluate_intervals(a.checkpoint, a.datalist, a.output, split=a.split, hu_delta=a.hu_delta,
+                                 spacing_rel_tol=a.spacing_tol, device=a.device)
+    print(json.dumps(summary["classes"], indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_predict(a) -> int:
     from avci.inference import Predictor
     from avci.ingest import load_ct
@@ -208,6 +217,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--split", default="test", choices=["training", "validation", "test"])
     s.add_argument("--device")
     s.set_defaults(func=cmd_evaluate)
+
+    s = sub.add_parser("evaluate-intervals",
+                       help="mede a cobertura dos intervalos de volume (volume de referência dentro de [mín, máx]?)")
+    s.add_argument("--checkpoint", required=True)
+    s.add_argument("--datalist", required=True)
+    s.add_argument("--output", required=True)
+    s.add_argument("--split", default="validation", choices=["training", "validation", "test"])
+    s.add_argument("--hu-delta", type=float, default=5.0, help="deslocamento de HU das perturbações (padrão 5)")
+    s.add_argument("--spacing-tol", type=float, default=0.0,
+                   help="tolerância relativa do espaçamento do voxel, ex.: 0.02 = ±2%% (padrão 0)")
+    s.add_argument("--device")
+    s.set_defaults(func=cmd_evaluate_intervals)
 
     s = sub.add_parser("predict", help="segmenta um exame (.nii/.nii.gz/.zip DICOM)")
     s.add_argument("--checkpoint", required=True)
